@@ -1,5 +1,7 @@
 # aortix
 
+[![BloodPkg](https://bloodpkg.org/badge/pichxyaponn/aortix.svg)](https://bloodpkg.org/pkg/pichxyaponn/aortix/)
+
 **Fast, zero-dependency, contract-first HTTP/1.1 web framework for [Blood](https://blood-lang.org) (`0.0.26`)** — explicit APIs, zero-allocation hot paths, single-source OpenAPI 3.1 + `422` validation, and native SSE. Predictable for humans and coding agents.
 
 [Docs Site](https://pichxyaponn.github.io/aortix/) · [Getting Started](docs/getting-started.md) · [Starter Template](template/) · [Benchmarks](docs/benchmarks.md) · [`llms.txt`](llms.txt)

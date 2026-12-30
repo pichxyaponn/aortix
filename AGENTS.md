@@ -21,7 +21,7 @@ BLOOD_CPU=native blood build aortix_cli.main --opt 3 --lto thin -o aortix
 ./aortix --self-check
 ```
 
-- `blood test` must pass 100% (currently 45/45 tests across `aortix` and all examples).
+- `blood test` must pass 100% (currently 46/46 tests across `aortix` and all examples).
 - `blood lint` must report `0 lint findings`.
 - `./scripts/check_hotpath_spills.sh` must report `spills=0` on arm64 (`<=32` on x86_64) for `aortix.App.dispatch_slow`.
 - For any change under `packages/aortix/` or `examples/cli/`, also run the live TCP compliance suite:

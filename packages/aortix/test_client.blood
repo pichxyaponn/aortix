@@ -2513,3 +2513,105 @@ test "v0.5 WsHub rooms, multi-worker queues, capacity caps, and App HTTP->WS upg
         assert r101_multi.status == 101u16 && r101_multi.raw.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n")
     }
 }
+
+/// Answers tag 1 with a text and fails for any other.
+layer SplitHost: HostHandler {
+    fn handle(tag: u64, ctx: HostCtx) -> Res fails { HttpError } {
+        split_host_result(tag, ctx)?
+    }
+}
+
+priv fn split_host_result(tag: u64, ctx: HostCtx) -> Result<Res, HttpError> {
+    if tag == 1u64 { .Ok(text("item ${ctx.param_or("id", "?")}")) } else { .Err(.Custom { status: 502u16, msg: "upstream" }) }
+}
+
+priv fn split_host_app() -> App<()> needs { std.sys.Clock } {
+    let app = App.new()
+        .with_openapi(OpenApiConfig { title: "Split", version: "1", ..OpenApiConfig {} })
+        .on_error { _ctx, e => status_text(e.status_code(), "handled: ${e.message()}") }
+        .group("/api") { move g =>
+            g.with_rate_limit(RateLimitConfig { requests: 2u64, window_sec: 600u64, burst: 2u64, key_source: .Header { name_lower: "x-key" } })
+            .before { mut ctx => if ctx.query("stop") is .Some { .Respond { res: status_text(403u16, "stopped") } } else { .Next } }
+            .after { _ctx, mut res => res.add_header("X-After", "yes") }
+            .host_get("/items/:id", 1u64)
+            .doc(RouteDoc.new("Item").with_path_param("id", "ID", Schema.integer()))
+            .host_get("/broken", 2u64)
+        }
+        .get("/plain") { _ => text("plain") }
+        .host_post("/openapi.json", 1u64)
+        .host_post("/docs", 1u64)
+        .host_get("/docs", 1u64)
+    app.compile()
+    app.refresh_date(std.time.wall_ns() / 1_000_000_000i64)
+    app
+}
+
+/// What [[App.dispatch_until_host]] leaves for a handler, with the response it wrote in `out` if there is none.
+priv fn split_until_host(app: App<()>, raw: str, mut scratch: CtxScratch, mut out: std.bytes.Bytes) -> Option<HostCall<()>> needs { HostHandler, AccessLogger, std.sys.Fs } {
+    let rb: [u8] = raw
+    let params: Vec<ParamSpan> = []
+    let .Ready { req } = parse_wire_request(rb, 0u64, app.config.max_body_bytes) else {
+        return .None
+    }
+    provide { RateLimitStore.Local } {
+        app.dispatch_until_host(req, rb, mut params, mut scratch, mut out)
+    }
+}
+
+test "dispatch_until_host + finish_host: same responses as HostHandler, short-circuits, and rate limits kept per call" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, SplitHost, AccessLogger.None } {
+        let cases: [(str, u16, bool)] = [
+            // request line, status, whether it reaches a handler
+            ("GET /api/items/7", 200u16, true)
+            ("HEAD /api/items/7", 200u16, true)
+            ("GET /api/broken", 502u16, true)
+            ("GET /api/items/7?stop=1", 403u16, false)
+            ("GET /api/items/x", 422u16, false)
+            ("POST /api/items/7", 405u16, false)
+            ("GET /plain", 200u16, false)
+            ("GET /nope", 404u16, false)
+            // The built-in docs win over routes on their paths, for every method.
+            ("GET /docs", 200u16, false)
+            ("GET /openapi.json", 200u16, false)
+            ("POST /docs", 405u16, false)
+            ("POST /openapi.json", 405u16, false)
+        ]
+        for (line, status, reaches) in cases {
+            let raw = "$line HTTP/1.1\r\nHost: x\r\nX-Key: a\r\n\r\n"
+            let app = split_host_app()
+            let scratch = CtxScratch.new()
+            let out = std.bytes.Bytes.new()
+            let call = split_until_host(app, raw, mut scratch, mut out)
+            assert call.is_some() == reaches
+            if call is .Some(c) {
+                assert out.is_empty()
+                app.finish_host(c, split_host_result(c.tag, c.host_ctx()), mut scratch, mut out)
+            }
+            let got = parse_test_response(out)
+            assert got.status == status
+            let whole = split_host_app()
+            assert got.raw == whole.handle_raw(raw).raw
+        }
+
+        // Two calls wait at once and finish in reverse order, with another request in between.
+        let app = split_host_app()
+        let scratch = CtxScratch.new()
+        let out = std.bytes.Bytes.new()
+        let raw = "GET /api/items/1 HTTP/1.1\r\nHost: x\r\nX-Key: a\r\n\r\n"
+        let .Some(first) = split_until_host(app, raw, mut scratch, mut out) else { assert false; return }
+        let .Some(second) = split_until_host(app, raw, mut scratch, mut out) else { assert false; return }
+        assert split_until_host(app, "GET /plain HTTP/1.1\r\nHost: x\r\n\r\n", mut scratch, mut out).is_none()
+        assert !parse_test_response(out).raw.contains("RateLimit-")
+        out.clear()
+        assert split_until_host(app, raw, mut scratch, mut out).is_none()
+        assert parse_test_response(out).status == 429u16
+        out.clear()
+        app.finish_host(second, .Ok(text("second")), mut scratch, mut out)
+        let r2 = parse_test_response(out)
+        assert r2.body == "second" && r2.raw.contains("RateLimit-Remaining: 0\r\n") && r2.raw.contains("X-After: yes\r\n")
+        out.clear()
+        app.finish_host(first, .Err(.NotFound { msg: "gone" }), mut scratch, mut out)
+        let r1 = parse_test_response(out)
+        assert r1.status == 404u16 && r1.body == "handled: gone" && r1.raw.contains("RateLimit-Remaining: 1\r\n")
+    }
+}

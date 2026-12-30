@@ -384,7 +384,8 @@ pub layer RateLimitStore.Local: RateLimitStore {
     }
 }
 
-layer SharedRateLimitStore(tables: std.sync.Shared<std.sync.Mutex<Vec<Option<RateLimitTable>>>>): RateLimitStore {
+/// One set of tables for all workers. Give it to other servers than [[serve]] that run several.
+pub layer SharedRateLimitStore(tables: std.sync.Shared<std.sync.Mutex<Vec<Option<RateLimitTable>>>>): RateLimitStore {
     fn check(rule_idx: u64, cfg: RateLimitConfig, key: str, now_ns: u64) -> Option<RateLimitDecision> {
         let dec = std.sync.Shared.with_mutex(tables) { mut ts =>
             if ts.len() <= rule_idx {

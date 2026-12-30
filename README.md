@@ -231,7 +231,7 @@ blood run aortix_live_chat.main -- 8084 2
 ## Build, run & verify
 
 ```sh
-# Unit tests (45/45 across aortix + all examples), type check, and linter (0 lint findings)
+# Unit tests (46/46 across aortix + all examples), type check, and linter (0 lint findings)
 blood test
 blood check && blood lint
 

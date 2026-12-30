@@ -1731,6 +1731,23 @@ priv fn write_static_idx_maybe_gzip<S>(
     write_template(mut out, app.statics[template_idx], keep_alive, is_head)
 }
 
+/// `1` for the OpenAPI spec path, `2` for the Scalar docs path, `0` for any other path or when they are off.
+priv fn openapi_builtin_at<S>(app: App<S>, raw: [u8], path: Span) -> u8 {
+    if !app.openapi_spec_path.is_empty()
+        && app.openapi_spec_tpl.is_some()
+        && eq_bytes(raw, path.start, path.end, app.openapi_spec_path)
+    {
+        1u8
+    } else if !app.scalar_docs_path.is_empty()
+        && app.scalar_docs_tpl.is_some()
+        && eq_bytes(raw, path.start, path.end, app.scalar_docs_path)
+    {
+        2u8
+    } else {
+        0u8
+    }
+}
+
 priv fn try_dispatch_openapi_builtin<S: std.Clone + std.Storable>(
     app: App<S>,
     req: WireRequest,
@@ -1741,19 +1758,7 @@ priv fn try_dispatch_openapi_builtin<S: std.Clone + std.Storable>(
     mut ctx_scratch: CtxScratch,
     mut out: std.bytes.Bytes,
 ) -> bool needs { std.sys.Fs, AccessLogger, RateLimitStore } {
-    let which: u8 = if !app.openapi_spec_path.is_empty()
-        && app.openapi_spec_tpl.is_some()
-        && eq_bytes(raw, req.path.start, req.path.end, app.openapi_spec_path)
-    {
-        1u8
-    } else if !app.scalar_docs_path.is_empty()
-        && app.scalar_docs_tpl.is_some()
-        && eq_bytes(raw, req.path.start, req.path.end, app.scalar_docs_path)
-    {
-        2u8
-    } else {
-        0u8
-    }
+    let which = openapi_builtin_at(app, raw, req.path)
     if which == 0u8 {
         return false
     }
@@ -2009,6 +2014,117 @@ priv fn validate_route_request<S>(
     issues
 }
 
+/// A matched `.host_*` route that is ready for its handler: limits, `before` hooks, and validation have passed.
+/// Give its result to [[App.finish_host]], at once or later.
+pub struct HostCall<S> {
+    pub tag: u64
+    priv ctx: Ctx<S>
+    priv keep_alive: bool
+    priv is_head: bool
+    priv is_http11: bool
+    priv rate_decision: Option<RateLimitDecision>
+}
+
+/// What the handler gets.
+pub fn HostCall.host_ctx<S>(call: HostCall<S>) -> HostCtx {
+    to_host_ctx(call.ctx)
+}
+
+/// Runs what comes before a host handler. `.None` means that this wrote the response already.
+@inline(never)
+priv fn begin_host<S: std.Clone + std.Storable>(
+    app: App<S>,
+    tag: u64,
+    route_id: u64,
+    req: WireRequest,
+    raw: [u8],
+    param_spans: [ParamSpan],
+    started_ns: u64,
+    is_head: bool,
+    mut ctx_scratch: CtxScratch,
+    mut out: std.bytes.Bytes,
+) -> Option<HostCall<S>> needs { std.sys.Fs, AccessLogger, RateLimitStore } {
+    let d29 = app.date_cache.bytes.view_of()
+    let ctx = prepare_cold_ctx(app, req, raw, param_spans, started_ns, ctx_scratch.conn_id)
+    if run_before(app, mut ctx, d29, req.keep_alive, is_head, req.is_http11, mut ctx_scratch, mut out) {
+        return .None
+    }
+    if app.has_route_validators && route_id < app.route_validators.len() {
+        if app.route_validators[route_id] is .Some(rv) {
+            let issues = validate_route_request(rv, ctx, is_head, app.named_schemas.view_of())
+            if !issues.is_empty() {
+                let vres = validation_error_res(move issues)
+                finish_res(app, ctx, mut vres, d29, req.keep_alive, is_head, req.is_http11, mut ctx_scratch, mut out)
+                return .None
+            }
+        }
+    }
+    .Some(HostCall {
+        tag: tag
+        ctx: move ctx
+        keep_alive: req.keep_alive
+        is_head: is_head
+        is_http11: req.is_http11
+        // Other requests may use the scratch before this one is finished.
+        rate_decision: std.mem.replace(mut ctx_scratch.last_rate_decision, .None)
+    })
+}
+
+/// Writes the response of a host handler, with `on_error`, `after` hooks, and everything else a response gets.
+@inline(never)
+pub fn App.finish_host<S>(
+    app: App<S>,
+    call: HostCall<S>,
+    move got: Result<Res, HttpError>,
+    mut ctx_scratch: CtxScratch,
+    mut out: std.bytes.Bytes,
+) needs { std.sys.Fs, AccessLogger } {
+    ctx_scratch.last_rate_decision = call.rate_decision
+    let d29 = app.date_cache.bytes.view_of()
+    match move got {
+        .Ok(r) => {
+            let res = r
+            finish_res(app, call.ctx, mut res, d29, call.keep_alive, call.is_head, call.is_http11, mut ctx_scratch, mut out)
+        }
+        .Err(e) => {
+            if app.error_handler is .Some(eh) {
+                let res = eh(call.ctx, e)
+                finish_res(app, call.ctx, mut res, d29, call.keep_alive, call.is_head, call.is_http11, mut ctx_scratch, mut out)
+            } else {
+                let res = e.into_res()
+                finish_res(app, call.ctx, mut res, d29, call.keep_alive, call.is_head, call.is_http11, mut ctx_scratch, mut out)
+            }
+        }
+    }
+}
+
+/// Like [[App.dispatch_cold]], but gives a request for a `.host_*` route back instead of calling [[HostHandler]],
+/// for servers that answer it later. `.None` means that the response is in `out`.
+pub fn App.dispatch_until_host<S: std.Clone + std.Storable>(
+    app: App<S>,
+    req: WireRequest,
+    raw: [u8],
+    mut param_buf: Vec<ParamSpan>,
+    mut ctx_scratch: CtxScratch,
+    mut out: std.bytes.Bytes,
+) -> Option<HostCall<S>> needs { HostHandler, std.sys.Fs, AccessLogger, RateLimitStore } {
+    // The built-in OpenAPI and Scalar paths win over routes for every method, as in `dispatch_cold`.
+    if openapi_builtin_at(app, raw, req.path) == 0u8 {
+        if app.router.lookup(req.method, raw, req.path, mut param_buf) is .Matched { route_id, head_fallback } {
+            if app.routes[route_id] is .Host { tag } {
+                let is_head = req.method == .Head || head_fallback
+                return begin_host(app, tag, route_id, req, raw, param_buf.view_of(), std.perf.now_ns(), is_head, mut ctx_scratch, mut out)
+            }
+        }
+    }
+    if app.has_global_slow {
+        app.dispatch_cold(req, raw, mut param_buf, mut ctx_scratch, mut out)
+    } else {
+        app.dispatch_slow(req, raw, mut param_buf, mut ctx_scratch, mut out)
+    }
+    .None
+}
+
 @inline(never)
 pub fn App.dispatch_cold<S: std.Clone + std.Storable>(
     app: App<S>,
@@ -2092,35 +2208,9 @@ pub fn App.dispatch_cold<S: std.Clone + std.Storable>(
                     finish_res(app, ctx, mut res, d29, req.keep_alive, effective_head, req.is_http11, mut ctx_scratch, mut out)
                 }
                 .Host { tag } => {
-                    let ctx = prepare_cold_ctx(app, req, raw, param_buf.view_of(), started_ns, ctx_scratch.conn_id)
-                    if run_before(app, mut ctx, d29, req.keep_alive, effective_head, req.is_http11, mut ctx_scratch, mut out) {
-                        return
-                    }
-                    if app.has_route_validators && route_id < app.route_validators.len() {
-                        if app.route_validators[route_id] is .Some(rv) {
-                            let issues = validate_route_request(rv, ctx, effective_head, app.named_schemas.view_of())
-                            if !issues.is_empty() {
-                                let vres = validation_error_res(move issues)
-                                finish_res(app, ctx, mut vres, d29, req.keep_alive, effective_head, req.is_http11, mut ctx_scratch, mut out)
-                                return
-                            }
-                        }
-                    }
-                    let hctx = to_host_ctx(ctx)
-                    match try HostHandler.handle(tag, hctx) {
-                        .Ok(r) => {
-                            let res = r
-                            finish_res(app, ctx, mut res, d29, req.keep_alive, effective_head, req.is_http11, mut ctx_scratch, mut out)
-                        }
-                        .Err(e) => {
-                            if app.error_handler is .Some(eh) {
-                                let res = eh(ctx, e)
-                                finish_res(app, ctx, mut res, d29, req.keep_alive, effective_head, req.is_http11, mut ctx_scratch, mut out)
-                            } else {
-                                let res = e.into_res()
-                                finish_res(app, ctx, mut res, d29, req.keep_alive, effective_head, req.is_http11, mut ctx_scratch, mut out)
-                            }
-                        }
+                    if begin_host(app, tag, route_id, req, raw, param_buf.view_of(), started_ns, effective_head, mut ctx_scratch, mut out) is .Some(call) {
+                        let got = try HostHandler.handle(tag, call.host_ctx())
+                        app.finish_host(call, move got, mut ctx_scratch, mut out)
                     }
                 }
                 .StaticDir { root_dir } => {

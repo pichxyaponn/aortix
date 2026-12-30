@@ -3,10 +3,10 @@ Lock {
     LockedDep {
       name: "aortix"
       url: "https://github.com/pichxyaponn/aortix.git"
-      version: "0.5.0"
-      ref: "refs/tags/v0.5.0"
-      commit: "bcc4b4b296a797d6c07687ea022bc9b94c09314c"
-      hash: "blake3:c0d31448e51a9f5d79269e48920fea378e42300db355a4fee1e59c8ebcb0a199"
+      version: "0.5.1"
+      ref: "refs/tags/v0.5.1"
+      commit: "101201b06bcc17524460b866a9c8623de9fcfb65"
+      hash: "blake3:e9c63bcb14d0c655c6d3fcada4a173359f836c17931cf60e48f41535ea3d2d38"
       path: "packages/aortix"
       caps: [.Clock, .Fs, .Net, .Process, .Scheduler, .Stdio]
     }

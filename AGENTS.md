@@ -6,7 +6,7 @@ Project instructions for coding agents working in this repository (`aortix`).
 
 - **Language:** Blood `0.0.28` (`workspace.blood` pins `toolchain: "0.0.28"`, zero external dependencies).
 - **Packages:**
-  - `packages/aortix` — pure library package (`aortix` v0.5.0, **no `entry`**, explicit `caps`). Never put a `fn main()` that provides host layers (`std.sys.Host` / `std.tasks.PoolTasks`) inside `packages/aortix`, or `blood pkg add` consumers will be refused by the compiler.
+  - `packages/aortix` — pure library package (`aortix` v0.5.1, **no `entry`**, explicit `caps`). Never put a `fn main()` that provides host layers (`std.sys.Host` / `std.tasks.PoolTasks`) inside `packages/aortix`, or `blood pkg add` consumers will be refused by the compiler.
   - `examples/cli` — demo & benchmark binary (`aortix_cli`, `entry: "aortix_cli.main"`) depending on `aortix`.
 - **Language reference:** Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics. Do not guess Blood syntax or stdlib APIs.
 - **Auto-sync:** `blood check` and `blood test` auto-sync disk files into the Blood store.

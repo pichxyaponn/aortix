@@ -10,7 +10,7 @@ Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood (`0.0.28`
 ## Install
 
 ```sh
-blood pkg add github:pichxyaponn/aortix@v0.5.0 --path packages/aortix --caps Clock,Fs,Net,Process,Scheduler,Stdio
+blood pkg add github:pichxyaponn/aortix@v0.5.1 --path packages/aortix --caps Clock,Fs,Net,Process,Scheduler,Stdio
 ```
 
 Or in `package.blood` (no `grants:` block needed):
@@ -24,7 +24,7 @@ Package {
     deps: [
         Dep {
             name: "aortix"
-            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.5.0", path: "packages/aortix" }
+            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.5.1", path: "packages/aortix" }
             caps: [.Clock, .Fs, .Net, .Process, .Scheduler, .Stdio]
         }
     ]

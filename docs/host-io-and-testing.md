@@ -29,6 +29,7 @@ layer MyHost: aortix.HostHandler needs { std.sys.Clock } {
 
 - `HttpError` maps directly to HTTP statuses (customize globally via `.on_error`).
 - Read `std.sys.Env` once at startup and pass config into `App.with_state(...)`.
+- **External / async server loops (`v0.5.1+`):** Custom servers that answer `.host_*` routes asynchronously can split dispatch via `App.dispatch_until_host(...) -> Option<HostCall<S>>` (runs rate limits, `.before` hooks, and `422` validation), pass `call.host_ctx()` to their own async handler, and finalize later with `App.finish_host(call, result, ...)` (preserving per-call `RateLimit-*` headers, `.on_error`, and `.after` hooks across interleaved requests), sharing multi-worker tables via `pub layer SharedRateLimitStore`.
 
 ## 3. Access logging & multi-worker
 

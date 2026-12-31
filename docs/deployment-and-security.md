@@ -12,7 +12,7 @@ Internet (HTTPS / HTTP/2 / HTTP/3)
 
 ## Docker (multi-stage, non-root, graceful `SIGTERM`)
 
-[`template/Dockerfile`](https://github.com/pichxyaponn/aortix/blob/main/template/Dockerfile) builds a portable `--opt 3 --lto thin` binary (`BLOOD_CPU=generic`) with SHA-256 verified Blood `0.0.28`, runs `--frozen` checks and tests during build, and ships a minimal non-root runtime image with `STOPSIGNAL SIGTERM`:
+[`template/Dockerfile`](https://github.com/pichxyaponn/aortix/blob/main/template/Dockerfile) builds a portable `--opt 3 --lto thin` binary (`BLOOD_CPU=generic`) with SHA-256 verified Blood `0.0.29`, runs `--frozen` checks and tests during build, and ships a minimal non-root runtime image with `STOPSIGNAL SIGTERM`:
 
 ```sh
 cd template

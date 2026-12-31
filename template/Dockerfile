@@ -2,7 +2,7 @@
 
 FROM debian:bookworm-slim AS builder
 
-ARG BLOOD_VERSION=0.0.28
+ARG BLOOD_VERSION=0.0.29
 ARG TARGETARCH
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

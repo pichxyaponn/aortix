@@ -4,7 +4,7 @@ Project instructions for coding agents working in this repository (`aortix`).
 
 ## Stack & Workspace Layout
 
-- **Language:** Blood `0.0.28` (`workspace.blood` pins `toolchain: "0.0.28"`, zero external dependencies).
+- **Language:** Blood `0.0.29` (`workspace.blood` pins `toolchain: "0.0.29"`, zero external dependencies).
 - **Packages:**
   - `packages/aortix` — pure library package (`aortix` v0.5.1, **no `entry`**, explicit `caps`). Never put a `fn main()` that provides host layers (`std.sys.Host` / `std.tasks.PoolTasks`) inside `packages/aortix`, or `blood pkg add` consumers will be refused by the compiler.
   - `examples/cli` — demo & benchmark binary (`aortix_cli`, `entry: "aortix_cli.main"`) depending on `aortix`.
@@ -31,7 +31,7 @@ python3 verify_aortix.py
 ./scripts/check_pkg_consumer.sh
 ```
 
-## Blood `0.0.28` Constraints (Architecture Boundaries)
+## Blood `0.0.29` Constraints (Architecture Boundaries)
 
 Respect these verified compiler/runtime laws to avoid dead ends:
 
@@ -43,7 +43,7 @@ Respect these verified compiler/runtime laws to avoid dead ends:
    - Multi-worker `serve` constructs a per-worker `App` inside each worker thread via `shareable service AppFactory` so the hot path has zero shared locks.
 3. **No `dyn` trait objects and no default generic type parameters.**
    - Use function pointers, enums (`RouteTarget<S>`, `BodyKind`, `BeforeAction`), or `service`/`layer`.
-4. **Non-shareable host services:** `std.sys.Env` and `std.sys.Signals` are non-shareable in Blood `0.0.28`. Read them at startup and pass values in via state/config.
+4. **Non-shareable host services:** `std.sys.Env` and `std.sys.Signals` are non-shareable in Blood `0.0.29`. Read them at startup and pass values in via state/config.
 5. **Zero-alloc map lookup:** Use `Map.index_of_slice_opt` on raw byte slices rather than allocating temporary `str` keys on the request hot path.
 
 ## Performance & Protocol Invariants (Do Not Regress)
@@ -69,7 +69,7 @@ Respect these verified compiler/runtime laws to avoid dead ends:
   - `Schema` validation rejects duplicate keys at every depth of untyped values (`Schema.any()`, undeclared fields, item-less arrays) in `O(n log n)`, resolves `$ref` targets before applying `nullable`, skips per-item checks past `max_items`, and caps `422` bodies at 64 issues plus a truncation note.
   - `ConnSlot` compacts `write_buf` on partial sends (`compact_slot_write_buf`), enforces `max_sse_write_buf` across live deliveries, heartbeats, and initial/replay bursts without killing healthy (`unsent == 0`) subscribers on a single large valid event, enforces `idle_timeout_sec` on draining (`close_after_write`) SSE sockets, and drains + writes `0\r\n\r\n` cleanly on `SIGTERM`/`SIGINT`, `CloseStream`, and TCP `SHUT_WR`.
   - Deferred `AccessLogger` and `reject_bytes` ensure capacity-rejected SSE (`503`) logs `503` (not `200`), preserves CORS/`.after`/security headers, and rolls back `with_sse_publish`; `after` hooks setting `>= 400` also suppress `with_sse_publish`.
-  - Multi-worker `serve_with_hub` shares ONE `std.sys.Waker` (`SPECIAL_TOKEN_RAW`) per worker poller for both `inbox` and `SseHub` (Blood `0.0.28` `Poller` permits only one waker token per poller).
+  - Multi-worker `serve_with_hub` shares ONE `std.sys.Waker` (`SPECIAL_TOKEN_RAW`) per worker poller for both `inbox` and `SseHub` (Blood `0.0.29` `Poller` permits only one waker token per poller).
 
 - **v0.4 Production API & Uploads (`auth.blood`, `ratelimit.blood`, `multipart.blood`, `response.blood`):**
   - `Cookie.format` enforces RFC 6265bis case-insensitive `__Host-` (`Secure`, `Path=/`, no `Domain`) and `__Secure-` (`Secure`) prefixes plus `SameSite=None`/`Partitioned` requiring `Secure`.
@@ -86,7 +86,7 @@ Respect these verified compiler/runtime laws to avoid dead ends:
 
 | Path | Scope |
 |---|---|
-| `workspace.blood` | Workspace root (`packages/*`, `examples/*`, Blood `0.0.28`) |
+| `workspace.blood` | Workspace root (`packages/*`, `examples/*`, Blood `0.0.29`) |
 | `packages/aortix/wire.blood` | Wire parser (`WireRequest.is_http11`), `Span`, `Method`, URL percent-decode, cookie parser, `DateCache`, `StaticTemplate`, `Allow` |
 | `packages/aortix/router.blood` | `Router` (`exact_index` + dynamic segment matcher) and `ParamSpan` |
 | `packages/aortix/auth.blood` | RFC 6265bis `Cookie` builder, `const_eq`, `Bearer`/`Basic` auth, raw-byte `X-Forwarded-For` parser, `RequestIdConfig` |

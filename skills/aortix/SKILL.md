@@ -1,11 +1,11 @@
 ---
 name: aortix
-description: Build, test, and harden HTTP/1.1 APIs, real-time SSE, and native RFC 6455 WebSockets in Blood (0.0.28) using the aortix web framework (1 Dep, 0 Grants). Use when creating routes, Schema 422 validation, OpenAPI 3.1/Scalar docs, chunked streaming, SSE pub/sub, WebSocket rooms, multipart uploads, rate limiting, cookies/auth, or in-memory tests with aortix.
+description: Build, test, and harden HTTP/1.1 APIs, real-time SSE, and native RFC 6455 WebSockets in Blood (0.0.29) using the aortix web framework (1 Dep, 0 Grants). Use when creating routes, Schema 422 validation, OpenAPI 3.1/Scalar docs, chunked streaming, SSE pub/sub, WebSocket rooms, multipart uploads, rate limiting, cookies/auth, or in-memory tests with aortix.
 ---
 
-# aortix (Blood `0.0.28`)
+# aortix (Blood `0.0.29`)
 
-Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood (`0.0.28`) — **1 dependency, 0 `Grant` blocks**.
+Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood (`0.0.29`) — **1 dependency, 0 `Grant` blocks**.
 
 ## Install
 
@@ -20,7 +20,7 @@ Package {
     name: "my_app"
     version: "0.1.0"
     entry: "my_app.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
     deps: [
         Dep {
             name: "aortix"
@@ -40,7 +40,7 @@ Package {
 2. **`App<S>` is not `Portable`.**
    - Use `app.listen("127.0.0.1:8080")?` (or `app.listen_mut` + `app.into_state()`) for 1-worker typed `App<S>`.
    - Use `layer MyFactory: aortix.AppFactory { fn build() -> aortix.App<()> { ... } }` + `aortix.serve(addr, workers)?` for N workers. Share mutable cross-worker state through `Shared<Mutex<T>>` inside a `shareable service` or `SseHub`.
-3. **Read `std.sys.Env` at startup.** `std.sys.Env` and `std.sys.Signals` are non-shareable in Blood `0.0.28`; pass env values in via state/config.
+3. **Read `std.sys.Env` at startup.** `std.sys.Env` and `std.sys.Signals` are non-shareable in Blood `0.0.29`; pass env values in via state/config.
 4. **Open `std.sys.Signals.open([.Int, .Term])` before `scope { fork { ... } }`.** When spawning background tasks alongside `listen_with_hub`/`serve_with_hub`, open the signal watcher on the main thread before `fork` so Linux worker threads inherit masked signals.
 5. **Keep `build_app()` `priv fn` in binaries.** Sibling `*_tests.blood` can call `build_app()` directly without `unwired_export` lint warnings.
 

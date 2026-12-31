@@ -1,6 +1,6 @@
 # aortix
 
-**Fast, zero-dependency, contract-first HTTP/1.1 web framework for [Blood](https://blood-lang.org) (`0.0.28`)** — explicit APIs, zero-allocation hot paths, single-source OpenAPI 3.1 + `422` validation, native SSE, and native RFC 6455 WebSockets. Predictable for humans and coding agents.
+**Fast, zero-dependency, contract-first HTTP/1.1 web framework for [Blood](https://blood-lang.org) (`0.0.29`)** — explicit APIs, zero-allocation hot paths, single-source OpenAPI 3.1 + `422` validation, native SSE, and native RFC 6455 WebSockets. Predictable for humans and coding agents.
 
 [Docs Site](https://pichxyaponn.github.io/aortix/) · [Getting Started](docs/getting-started.md) · [Starter Template](template/) · [Benchmarks](docs/benchmarks.md) · [`llms.txt`](llms.txt)
 
@@ -168,7 +168,7 @@ let app = aortix.App.new()
 
 ### Host I/O in handlers
 
-Because Blood `0.0.28` stored function pointers (`fn(Ctx<S>) -> Res`) cannot declare `needs` or `fails`, `aortix` provides two host-I/O patterns:
+Because Blood `0.0.29` stored function pointers (`fn(Ctx<S>) -> Res`) cannot declare `needs` or `fails`, `aortix` provides two host-I/O patterns:
 
 1. **Declarative file serving** — return `aortix.file("public/index.html", "text/html")` or register `.static_dir("/assets", "public")`. Files are read via `std.sys.Fs`, with absolute paths and `..` segments blocked (`403`).
 2. **`HostHandler` shareable service** — register `.host_get` / `.host_post` / `.host_put` / `.host_delete` with a `u64` tag and provide a layer:
@@ -185,7 +185,7 @@ layer MyHost: aortix.HostHandler needs { std.sys.Fs, std.sys.Clock } {
 }
 ```
 
-`HttpError` variants (`.BadRequest`, `.Unauthorized`, `.Forbidden`, `.NotFound`, `.Internal`, `.Custom`) map automatically to HTTP status responses. Since `std.sys.Env` and `std.sys.Signals` are non-shareable in Blood `0.0.28`, read environment variables at startup and pass them into `App.with_state(...)`.
+`HttpError` variants (`.BadRequest`, `.Unauthorized`, `.Forbidden`, `.NotFound`, `.Internal`, `.Custom`) map automatically to HTTP status responses. Since `std.sys.Env` and `std.sys.Signals` are non-shareable in Blood `0.0.29`, read environment variables at startup and pass them into `App.with_state(...)`.
 
 ### Multi-worker serving
 
@@ -309,7 +309,7 @@ Key takeaways (same machine, same interleaved harness, server CPU `86.1%`–`100
 
 | Path | Responsibility |
 |---|---|
-| `workspace.blood` | Workspace manifest (`packages/*`, `examples/*`, pinned to Blood `0.0.28`) |
+| `workspace.blood` | Workspace manifest (`packages/*`, `examples/*`, pinned to Blood `0.0.29`) |
 | `packages/aortix/package.blood` | Pure library package manifest (`aortix` v0.5.1, no `entry`, explicit `caps`) |
 | `packages/aortix/wire.blood` | Wire parser (`WireRequest.is_http11`), bounded chunked request decoder, URL percent-decode, cookie parser, `DateCache`, `StaticTemplate`, `Allow` |
 | `packages/aortix/router.blood` | `O(1)` zero-alloc `ExactSlot` route map plus `:param` / `*wildcard` segment matcher |

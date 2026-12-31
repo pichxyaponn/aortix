@@ -2,7 +2,7 @@ Package {
     name: "my_app"
     version: "0.1.0"
     entry: "my_app.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
     deps: [
         Dep {
             name: "aortix"

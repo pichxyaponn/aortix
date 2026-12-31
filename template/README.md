@@ -1,6 +1,6 @@
 # Aortix Starter Template
 
-A standalone Blood (`0.0.28`) web service powered by [`aortix`](https://github.com/pichxyaponn/aortix) — **1 dependency, 0 `Grant` blocks**.
+A standalone Blood (`0.0.29`) web service powered by [`aortix`](https://github.com/pichxyaponn/aortix) — **1 dependency, 0 `Grant` blocks**.
 
 Includes:
 - Zero-allocation static routes (`/`, `/health`)

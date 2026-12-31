@@ -55,9 +55,12 @@ def read_meta() -> dict:
     m_ver = re.search(r'^\s*version:\s*"([^"]+)"', pkg_txt, re.M)
     m_tc = re.search(r'^\s*toolchain:\s*"([^"]+)"', ws_txt, re.M)
     bench = json.loads(read_text(ROOT / "bench_results.json"))
+    bench_blood_raw = bench.get("meta", {}).get("versions", {}).get("blood", "")
+    m_btc = re.search(r"0\.0\.\d+", bench_blood_raw)
     return {
         "version": m_ver.group(1) if m_ver else "0.5.1",
-        "toolchain": m_tc.group(1) if m_tc else "0.0.28",
+        "toolchain": m_tc.group(1) if m_tc else "0.0.29",
+        "bench_toolchain": m_btc.group(0) if m_btc else (m_tc.group(1) if m_tc else "0.0.29"),
         "bench": bench,
     }
 
@@ -780,7 +783,7 @@ app.listen_with_hub("127.0.0.1:8080", hub)?"""
     <section>
       <div class="section-head">
         <div class="section-kicker">Verified Numbers</div>
-        <h2>Head-to-head on Blood {html.escape(meta['toolchain'])}, Rust &amp; Bun</h2>
+        <h2>Head-to-head on Blood {html.escape(meta['bench_toolchain'])}, Rust &amp; Bun</h2>
         <p>Single-worker interleaved runs on Apple M2 — generated straight from <code>bench_results.json</code>.</p>
       </div>
       {render_bench_panel(bench)}

@@ -84,6 +84,7 @@ pub struct HostCtx {
     pub conn_id: u64 = 0u64
 }
 
+@sealed
 pub struct CtxScratch {
     pub query_buf: std.bytes.Bytes
     pub headers_buf: std.bytes.Bytes

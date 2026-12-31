@@ -6,7 +6,17 @@ cd "$ROOT"
 
 fail=0
 
-echo "Checking release hygiene in $ROOT ..."
+STRICT_BENCH=0
+if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+  STRICT_BENCH=1
+fi
+for arg in "$@"; do
+  if [ "$arg" = "--strict-bench" ]; then
+    STRICT_BENCH=1
+  fi
+done
+
+echo "Checking release hygiene in $ROOT (strict_bench=$STRICT_BENCH) ..."
 
 # 1. Required files
 for f in LICENSE README.md SECURITY.md workspace.blood packages/aortix/package.blood; do
@@ -57,9 +67,10 @@ fi
 
 # 6. README benchmark numbers must match bench_results.json (full 5+ rounds, fresh source hash, 0 errors, 0 drift)
 if [ -f bench_results.json ]; then
-  if ! python3 - <<'PY'
+  if ! STRICT_BENCH="$STRICT_BENCH" python3 - <<'PY'
 import hashlib, json, os, sys
 
+strict_bench = os.environ.get("STRICT_BENCH") == "1"
 with open("bench_results.json", encoding="utf-8") as f:
     data = json.load(f)
 with open("README.md", encoding="utf-8") as f:
@@ -112,10 +123,14 @@ manifest_only_match = bool(benched_ver) and recorded_hash == hash_sources(benche
 if not recorded_hash:
     errs.append("bench_results.json missing meta.source_sha256; re-run bench_aortix.py")
 elif recorded_hash != actual_hash and not manifest_only_match:
-    errs.append(
+    msg = (
         f"bench_results.json is stale (source_sha256={recorded_hash[:12]} != current {actual_hash[:12]}); "
-        "re-run full 5-round bench_aortix.py"
+        "re-run full 5-round bench_aortix.py before tagging a release"
     )
+    if strict_bench:
+        errs.append(msg)
+    else:
+        print(f"WARN: {msg}", file=sys.stderr)
 
 for sc_name, drift in data.get("thermal_drift", {}).items():
     if drift.get("detected"):
@@ -142,15 +157,24 @@ PY
 fi
 
 # 7. All Blood toolchain version references across docs/CI/scripts must match workspace.blood
-if ! python3 - <<'PY'
-import os, re, sys
+if ! STRICT_BENCH="$STRICT_BENCH" python3 - <<'PY'
+import json, os, re, sys
 
+strict_bench = os.environ.get("STRICT_BENCH") == "1"
 with open("workspace.blood", encoding="utf-8") as f:
     m = re.search(r'^\s*toolchain:\s*"(0\.0\.\d+)"', f.read(), re.M)
 if not m:
     print("FAIL: could not read toolchain pin from workspace.blood", file=sys.stderr)
     sys.exit(1)
 pin = m.group(1)
+
+bench_pin = None
+if os.path.isfile("bench_results.json"):
+    with open("bench_results.json", encoding="utf-8") as f:
+        bdata = json.load(f)
+    mb = re.search(r"0\.0\.\d+", bdata.get("meta", {}).get("versions", {}).get("blood", ""))
+    if mb:
+        bench_pin = mb.group(0)
 
 files = [
     "README.md",
@@ -175,7 +199,10 @@ for path in files:
         continue
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    found = sorted({v for v in re.findall(r'(?<![0-9.])0\.0\.\d+(?![0-9.])', text) if v != pin})
+    allowed = {pin}
+    if not strict_bench and bench_pin and path in ("README.md", "docs/benchmarks.md"):
+        allowed.add(bench_pin)
+    found = sorted({v for v in re.findall(r'(?<![0-9.])0\.0\.\d+(?![0-9.])', text) if v not in allowed})
     if found:
         errs.append(f"{path} contains Blood toolchain version(s) differing from workspace.blood ({pin}): {' '.join(found)}")
 if os.path.isfile("SECURITY.md"):
@@ -183,8 +210,8 @@ if os.path.isfile("SECURITY.md"):
         sec_txt = f.read()
     if f"Blood (`{pin}`)" not in sec_txt:
         errs.append(f"SECURITY.md scope note missing current Blood (`{pin}`)")
-    if not re.search(rf"^\|\s*`0\.4\.x`\s*\|\s*`{re.escape(pin)}`\s*\|\s*Yes\s*\|", sec_txt, re.M):
-        errs.append(f"SECURITY.md active 0.4.x row does not match Blood toolchain {pin}")
+    if not re.search(rf"^\|\s*`0\.5\.[^`]*`\s*\|\s*`{re.escape(pin)}`\s*\|\s*Yes\s*\|", sec_txt, re.M):
+        errs.append(f"SECURITY.md active 0.5.x row does not match Blood toolchain {pin}")
 if errs:
     for e in errs:
         print(f"FAIL: {e}", file=sys.stderr)
@@ -205,7 +232,7 @@ qs_tmp, root = sys.argv[1], sys.argv[2]
 with open(os.path.join(root, "workspace.blood"), encoding="utf-8") as f:
     ws_txt = f.read()
 tm = re.search(r'^\s*toolchain:\s*"([^"]+)"', ws_txt, re.M)
-tc = tm.group(1) if tm else "0.0.28"
+tc = tm.group(1) if tm else "0.0.29"
 
 shutil.copytree(os.path.join(root, "packages", "aortix"), os.path.join(qs_tmp, "packages", "aortix"))
 demo_dir = os.path.join(qs_tmp, "demo")

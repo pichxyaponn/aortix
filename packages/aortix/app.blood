@@ -122,6 +122,7 @@ pub struct RouteValidator {
     pub body: Option<BodyValidator>
 }
 
+@sealed
 pub struct App<S> {
     pub state: S
     pub config: AppConfig
@@ -1652,13 +1653,14 @@ priv fn finish_dynamic_special<S>(
     app: App<S>,
     ctx: Ctx<S>,
     mut res: Res,
-    d29: [u8],
-    keep_alive: bool,
+    req: WireRequest,
     is_head: bool,
-    is_http11: bool,
     mut ctx_scratch: CtxScratch,
     mut out: std.bytes.Bytes,
 ) needs { std.sys.Fs } {
+    let d29 = app.date_cache.bytes.view_of()
+    let keep_alive = req.keep_alive
+    let is_http11 = req.is_http11
     if res.is_file() {
         let _ = resolve_ctx_file_body(ctx, app.config.max_static_file_bytes, mut res)
     }
@@ -1847,6 +1849,67 @@ priv fn dispatch_cold_local<S: std.Clone + std.Storable>(
 }
 
 @inline(never)
+priv fn matches_openapi_path<S>(app: App<S>, raw: [u8], path: Span) -> bool {
+    openapi_builtin_at(app, raw, path) != 0u8
+}
+
+@inline(never)
+priv fn write_static_template_cold<S>(app: App<S>, template_idx: u64, keep_alive: bool, is_head: bool, mut out: std.bytes.Bytes) {
+    write_template(mut out, app.statics[template_idx], keep_alive, is_head)
+}
+
+@inline(never)
+priv fn build_ctx_reused_app<S: std.Clone + std.Storable>(
+    app: App<S>,
+    route_id: u64,
+    req: WireRequest,
+    raw: [u8],
+    mut param_buf: Vec<ParamSpan>,
+    mut ctx_scratch: CtxScratch,
+) -> Ctx<S> {
+    let ctx = build_ctx_reused(
+        req,
+        raw,
+        param_buf.view_of(),
+        app.route_paths[route_id],
+        app.date_cache.cached_sec,
+        std.perf.now_ns(),
+        mut ctx_scratch,
+        app.state.clone(),
+    )
+    if !param_buf.is_empty() {
+        param_buf.clear()
+    }
+    ctx
+}
+
+@inline(never)
+priv fn finish_dynamic_res<S>(
+    app: App<S>,
+    ctx: Ctx<S>,
+    mut res: Res,
+    req: WireRequest,
+    is_head: bool,
+    mut ctx_scratch: CtxScratch,
+    mut out: std.bytes.Bytes,
+) needs { std.sys.Fs } {
+    if res.needs_slow_finish() {
+        finish_dynamic_special(app, ctx, mut res, req, is_head, mut ctx_scratch, mut out)
+    } else {
+        write_res_wire_fast(
+            mut out,
+            res,
+            app.ok_text_prefix.view_of(),
+            app.ok_json_prefix.view_of(),
+            app.config.server_name,
+            app.date_cache.bytes.view_of(),
+            req.keep_alive,
+            is_head,
+        )
+    }
+}
+
+@inline(never)
 @overflow(wrap)
 pub fn App.dispatch_slow<S: std.Clone + std.Storable>(
     app: App<S>,
@@ -1857,52 +1920,26 @@ pub fn App.dispatch_slow<S: std.Clone + std.Storable>(
     mut out: std.bytes.Bytes,
 ) needs { HostHandler, std.sys.Fs, AccessLogger } {
     if !app.has_global_slow {
-        if app.openapi.is_some() {
-            if (!app.openapi_spec_path.is_empty() && eq_bytes(raw, req.path.start, req.path.end, app.openapi_spec_path))
-                || (!app.scalar_docs_path.is_empty() && eq_bytes(raw, req.path.start, req.path.end, app.scalar_docs_path))
-            {
-                dispatch_cold_local(app, req, raw, mut param_buf, mut ctx_scratch, mut out)
-                return
-            }
+        if app.openapi.is_some() && matches_openapi_path(app, raw, req.path) {
+            dispatch_cold_local(app, req, raw, mut param_buf, mut ctx_scratch, mut out)
+            return
         }
         match app.router.lookup(req.method, raw, req.path, mut param_buf) {
             .Matched { route_id, head_fallback } => {
                 if !app.has_route_validators || !route_has_validator(app.route_validators.view_of(), route_id) {
                     let effective_head = req.method == .Head || head_fallback
                     match app.routes[route_id] {
-                        .Dynamic { handler } => {
-                            let d29 = app.date_cache.bytes.view_of()
-                            let ctx = build_ctx_reused(
-                                req,
-                                raw,
-                                param_buf.view_of(),
-                                app.route_paths[route_id],
-                                app.date_cache.cached_sec,
-                                std.perf.now_ns(),
-                                mut ctx_scratch,
-                                app.state.clone(),
-                            )
-                            let res = handler(ctx)
-                            if res.needs_slow_finish() {
-                                finish_dynamic_special(app, ctx, mut res, d29, req.keep_alive, effective_head, req.is_http11, mut ctx_scratch, mut out)
-                                reclaim_ctx_scratch(mut ctx, mut ctx_scratch)
-                                return
+                        .Dynamic { handler: _ } => {
+                            let ctx = build_ctx_reused_app(app, route_id, req, raw, mut param_buf, mut ctx_scratch)
+                            if app.routes[route_id] is .Dynamic { handler } {
+                                let res = handler(ctx)
+                                finish_dynamic_res(app, ctx, mut res, req, effective_head, mut ctx_scratch, mut out)
                             }
-                            write_res_wire_fast(
-                                mut out,
-                                res,
-                                app.ok_text_prefix.view_of(),
-                                app.ok_json_prefix.view_of(),
-                                app.config.server_name,
-                                d29,
-                                req.keep_alive,
-                                effective_head,
-                            )
                             reclaim_ctx_scratch(mut ctx, mut ctx_scratch)
                             return
                         }
                         .Static { template_idx } => {
-                            write_template(mut out, app.statics[template_idx], req.keep_alive, effective_head)
+                            write_static_template_cold(app, template_idx, req.keep_alive, effective_head, mut out)
                             return
                         }
                         _ => ()
@@ -2016,6 +2053,7 @@ priv fn validate_route_request<S>(
 
 /// A matched `.host_*` route that is ready for its handler: limits, `before` hooks, and validation have passed.
 /// Give its result to [[App.finish_host]], at once or later.
+@sealed
 pub struct HostCall<S> {
     pub tag: u64
     priv ctx: Ctx<S>

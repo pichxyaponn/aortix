@@ -758,6 +758,7 @@ priv linear struct WsHubInner {
     worker_wakers: Vec<WsWorkerWaker>
 }
 
+@sealed
 pub struct WsHub {
     priv inner: std.sync.Shared<std.sync.Mutex<WsHubInner>>
 }

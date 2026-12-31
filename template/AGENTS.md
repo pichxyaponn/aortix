@@ -1,6 +1,6 @@
 # AGENTS.md — Building with `aortix`
 
-This project uses [`aortix`](https://github.com/pichxyaponn/aortix) on Blood `0.0.28`.
+This project uses [`aortix`](https://github.com/pichxyaponn/aortix) on Blood `0.0.29`.
 
 ## Commands
 

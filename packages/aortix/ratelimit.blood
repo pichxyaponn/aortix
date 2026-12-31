@@ -327,6 +327,7 @@ pub fn rate_limit_reject_res(dec: RateLimitDecision) -> Res {
 }
 
 // Shareable, cross-worker thread-safe rate limiter handle (mirrors SseHub lifecycle).
+@sealed
 pub struct RateLimiter {
     priv inner: std.sync.Shared<std.sync.Mutex<RateLimitTable>>
 }

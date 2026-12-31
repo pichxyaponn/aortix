@@ -53,7 +53,7 @@ cat > "$TMP_DIR/consumer/package.blood" <<EOF
 Package {
     name: "aortix_consumer_smoke"
     entry: "aortix_consumer_smoke.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
     deps: [
         Dep {
             name: "aortix"
@@ -223,6 +223,29 @@ test "external aortix package consumer smoke (v0.1 + v0.2 + v0.3 + v0.4 + v0.5 p
         let r_v5 = app.handle_raw("GET /v5/ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
         assert r_v5.status == 101u16 && r_v5.raw.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") && r_v5.raw.contains("Sec-WebSocket-Protocol: chat.v1\r\n")
         assert ws_hub.conn_count() == 0u64 && ws_hub.room_count() == 0u64
+        let cid = aortix.SseConnId { worker_id: 0u64, slot_idx: 1u64, gen: 1u64 }
+        let wconn = aortix.WsConn { id: cid, tag: 1u64, meta: "ext" }
+        assert wconn.id == cid && wconn.meta == "ext"
+
+        // Exercise v0.5.1+ split host dispatch seam (HostCall/CtxScratch @sealed external usage)
+        let raw_err: [u8] = "GET /err HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        let pbuf: Vec<aortix.ParamSpan> = []
+        let scratch = aortix.CtxScratch.new()
+        let split_out = std.bytes.Bytes.new()
+        if aortix.parse_wire_request(raw_err, 0u64, app.config.max_body_bytes) is .Ready { req } {
+            let call = provide { aortix.RateLimitStore.Local } {
+                app.dispatch_until_host(req, raw_err, mut pbuf, mut scratch, mut split_out)
+            }
+            assert call.is_some()
+            if call is .Some(c) {
+                assert c.tag == 1u64 && c.host_ctx().path == "/err"
+                app.finish_host(c, .Ok(aortix.text("split-ok")), mut scratch, mut split_out)
+            }
+            let split_raw = split_out.to_str() ?? ""
+            assert split_raw.starts_with("HTTP/1.1 200 OK\r\n") && split_raw.ends_with("\r\n\r\nsplit-ok")
+        } else {
+            assert false
+        }
 
         let r_err = app.test_get("/err")
         assert r_err.status == 418u16 && r_err.body == r#"{"status":418,"msg":"teapot"}"#

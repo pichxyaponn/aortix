@@ -58,9 +58,9 @@ def read_meta() -> dict:
     bench_blood_raw = bench.get("meta", {}).get("versions", {}).get("blood", "")
     m_btc = re.search(r"0\.0\.\d+", bench_blood_raw)
     return {
-        "version": m_ver.group(1) if m_ver else "0.5.2",
-        "toolchain": m_tc.group(1) if m_tc else "0.0.29",
-        "bench_toolchain": m_btc.group(0) if m_btc else (m_tc.group(1) if m_tc else "0.0.29"),
+        "version": m_ver.group(1) if m_ver else "0.5.3",
+        "toolchain": m_tc.group(1) if m_tc else "0.0.30",
+        "bench_toolchain": m_btc.group(0) if m_btc else (m_tc.group(1) if m_tc else "0.0.30"),
         "bench": bench,
     }
 

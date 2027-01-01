@@ -232,7 +232,7 @@ qs_tmp, root = sys.argv[1], sys.argv[2]
 with open(os.path.join(root, "workspace.blood"), encoding="utf-8") as f:
     ws_txt = f.read()
 tm = re.search(r'^\s*toolchain:\s*"([^"]+)"', ws_txt, re.M)
-tc = tm.group(1) if tm else "0.0.29"
+tc = tm.group(1) if tm else "0.0.30"
 
 shutil.copytree(os.path.join(root, "packages", "aortix"), os.path.join(qs_tmp, "packages", "aortix"))
 demo_dir = os.path.join(qs_tmp, "demo")

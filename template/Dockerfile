@@ -2,15 +2,17 @@
 
 FROM debian:bookworm-slim AS builder
 
-ARG BLOOD_VERSION=0.0.29
+ARG BLOOD_VERSION=0.0.30
 ARG TARGETARCH
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
-        clang \
+        clang-19 \
         curl \
         git \
-        lld \
+        lld-19 \
+    && ln -sf /usr/bin/clang-19 /usr/local/bin/clang \
+    && ln -sf /usr/bin/ld.lld-19 /usr/local/bin/ld.lld \
     && rm -rf /var/lib/apt/lists/*
 
 RUN set -eu; \
@@ -30,6 +32,7 @@ RUN set -eu; \
     rm -rf "${tmp}"
 
 ENV PATH="/opt/blood:${PATH}"
+ENV BLOOD_CC="clang-19"
 ENV BLOOD_CPU="generic"
 
 WORKDIR /app

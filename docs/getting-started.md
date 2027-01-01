@@ -1,11 +1,11 @@
 # Getting Started
 
-Zero-dependency HTTP/1.1 web framework for [Blood](https://blood-lang.org) (`0.0.29`) — **1 dependency, 0 `Grant` blocks**.
+Zero-dependency HTTP/1.1 web framework for [Blood](https://blood-lang.org) (`0.0.30`) — **1 dependency, 0 `Grant` blocks**.
 
 ## Requirements
 
-- **Blood `0.0.29`** (`blood --version`)
-- **Clang 16+** (`$BLOOD_CC`) on macOS arm64, Linux x86-64-v3, or Linux arm64
+- **Blood `0.0.30`** (`blood --version`)
+- **Clang 16+** on Linux x86-64-v3 / Windows, **Clang 18+** on Linux arm64, or **Apple Clang 17+** on macOS arm64 (`$BLOOD_CC`)
 
 ## Option 1: Copy `template/` (fastest)
 
@@ -27,7 +27,7 @@ Open `http://127.0.0.1:8080/docs` for the interactive Scalar API UI.
 ## Option 2: Add to an existing project
 
 ```sh
-blood pkg add github:pichxyaponn/aortix@v0.5.2 --path packages/aortix --caps Clock,Fs,Net,Process,Scheduler,Stdio
+blood pkg add github:pichxyaponn/aortix@v0.5.3 --path packages/aortix --caps Clock,Fs,Net,Process,Scheduler,Stdio
 ```
 
 Or add directly in `package.blood` (no `grants:` needed):
@@ -37,11 +37,11 @@ Package {
     name: "my_app"
     version: "0.1.0"
     entry: "my_app.main"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     deps: [
         Dep {
             name: "aortix"
-            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.5.2", path: "packages/aortix" }
+            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.5.3", path: "packages/aortix" }
             caps: [.Clock, .Fs, .Net, .Process, .Scheduler, .Stdio]
         }
     ]

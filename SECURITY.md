@@ -4,7 +4,8 @@
 
 | Version | Blood Toolchain | Supported |
 |---|---|---|
-| `0.5.2+` | `0.0.29` | Yes |
+| `0.5.3+` | `0.0.30` | Yes |
+| `0.5.2` | `0.0.29` | Yes |
 | `0.5.0–0.5.1` | `0.0.28` | Yes |
 | `0.4.x` | `0.0.28` | Yes |
 | `0.3.x` | `0.0.26` | Yes |
@@ -20,5 +21,5 @@ Include a minimal reproducer (raw HTTP/1.1 bytes, request payload, or `blood tes
 
 ## Scope & Caveats
 
-- `aortix` targets **pre-alpha Blood (`0.0.29`)** and is an HTTP/1.1 server framework without built-in TLS termination. Run behind a hardened TLS/reverse proxy for internet-facing deployments.
+- `aortix` targets **pre-alpha Blood (`0.0.30`)** and is an HTTP/1.1 server framework without built-in TLS termination. Run behind a hardened TLS/reverse proxy for internet-facing deployments.
 - In-scope security areas include HTTP/1.1 request/response smuggling & framing (`Content-Length`, `Transfer-Encoding: chunked`, header parsing), SSE field/CRLF/NUL injection & replay/backpressure exhaustion, path traversal & Range (`206`/`416`) handling in `.static_dir`, RFC 7578 multipart parsing & filename sanitization, RFC 6265bis cookie invariants, GCRA rate limiting & `X-Forwarded-For` IP extraction, schema `422` validation bypasses, Scalar `/docs` XSS / header injection, and resource exhaustion / denial-of-service paths.

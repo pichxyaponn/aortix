@@ -17,14 +17,14 @@ jobs:
       matrix:
         include:
           - os: macos-15
-            archive: blood-0.0.29-macos-arm64.tar.gz
+            archive: blood-0.0.30-macos-arm64.tar.gz
             sha_cmd: shasum -a 256 -c
           - os: ubuntu-latest
-            archive: blood-0.0.29-linux-x86_64.tar.gz
+            archive: blood-0.0.30-linux-x86_64.tar.gz
             sha_cmd: sha256sum -c
     runs-on: ${{ matrix.os }}
     env:
-      BLOOD_VERSION: "0.0.29"
+      BLOOD_VERSION: "0.0.30"
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

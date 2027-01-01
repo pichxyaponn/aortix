@@ -1,5 +1,5 @@
 Package {
     name: "aortix"
-    version: "0.5.2"
+    version: "0.5.3"
     caps: [.Fs, .Net, .Clock, .Stdio, .Scheduler, .Process]
 }

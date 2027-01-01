@@ -53,7 +53,7 @@ cat > "$TMP_DIR/consumer/package.blood" <<EOF
 Package {
     name: "aortix_consumer_smoke"
     entry: "aortix_consumer_smoke.main"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     deps: [
         Dep {
             name: "aortix"

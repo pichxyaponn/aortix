@@ -6,7 +6,7 @@ Project instructions for coding agents working in this repository (`aortix`).
 
 - **Language:** Blood `0.0.29` (`workspace.blood` pins `toolchain: "0.0.29"`, zero external dependencies).
 - **Packages:**
-  - `packages/aortix` — pure library package (`aortix` v0.5.1, **no `entry`**, explicit `caps`). Never put a `fn main()` that provides host layers (`std.sys.Host` / `std.tasks.PoolTasks`) inside `packages/aortix`, or `blood pkg add` consumers will be refused by the compiler.
+  - `packages/aortix` — pure library package (`aortix` v0.5.2, **no `entry`**, explicit `caps`). Never put a `fn main()` that provides host layers (`std.sys.Host` / `std.tasks.PoolTasks`) inside `packages/aortix`, or `blood pkg add` consumers will be refused by the compiler.
   - `examples/cli` — demo & benchmark binary (`aortix_cli`, `entry: "aortix_cli.main"`) depending on `aortix`.
 - **Language reference:** Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics. Do not guess Blood syntax or stdlib APIs.
 - **Auto-sync:** `blood check` and `blood test` auto-sync disk files into the Blood store.
@@ -21,7 +21,7 @@ BLOOD_CPU=native blood build aortix_cli.main --opt 3 --lto thin -o aortix
 ./aortix --self-check
 ```
 
-- `blood test` must pass 100% (currently 46/46 tests across `aortix` and all examples).
+- `blood test` must pass 100% (currently 47/47 tests across `aortix` and all examples).
 - `blood lint` must report `0 lint findings`.
 - `./scripts/check_hotpath_spills.sh` must report `spills=0` on arm64 (`<=32` on x86_64) for `aortix.App.dispatch_slow`.
 - For any change under `packages/aortix/` or `examples/cli/`, also run the live TCP compliance suite:

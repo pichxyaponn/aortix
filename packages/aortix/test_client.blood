@@ -2615,3 +2615,39 @@ test "dispatch_until_host + finish_host: same responses as HostHandler, short-ci
         assert r1.status == 404u16 && r1.body == "handled: gone" && r1.raw.contains("RateLimit-Remaining: 1\r\n")
     }
 }
+
+priv layer QueryAllHost: HostHandler {
+    fn handle(tag: u64, ctx: HostCtx) -> Res fails { HttpError } {
+        if tag == 1u64 {
+            let vals = ctx.query_all_decoded("tag")
+            let joined = std.text.join(vals, ",")
+            let opts = ctx.query_all_decoded_opt("tag")
+            let none_count: u64 = 0u64
+            let i: u64 = 0u64
+            while i < opts.len() {
+                if opts[i].is_none() {
+                    none_count += 1u64
+                }
+                i += 1u64
+            }
+            let cks = std.text.join(ctx.cookies_all("sid"), ",")
+            let cks_opt_len = ctx.cookies_all_opt("sid").len()
+            let hlen = ctx.headers_view().len()
+            let blen = ctx.body_view().len()
+            return text("$joined|${opts.len()}|$none_count|$cks|$cks_opt_len|${hlen > 0u64}|$blen")
+        }
+        fail .NotFound { msg: "unknown" }
+    }
+}
+
+test "HostCtx.query_all_decoded, cookies_all, and raw views parity" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, QueryAllHost, AccessLogger.None } {
+        let app = App.new().host_get("/items", 1u64).host_post("/items", 1u64)
+        let r1 = app.handle_raw("POST /items?tag=a&tag=b%20c&other=1&tag=%E0%B9%81%E0%B8%9B%E0%B8%A5&tag=%ZZ HTTP/1.1\r\nHost: localhost\r\nCookie: sid=one; sid=two\r\nContent-Length: 4\r\n\r\nping")
+        assert r1.status == 200u16
+        assert r1.body == "a,b c,แปล,%ZZ|4|1|one,two|2|true|4"
+        let r2 = app.test_get("/items")
+        assert r2.status == 200u16
+        assert r2.body == "|0|0||0|true|0"
+    }
+}

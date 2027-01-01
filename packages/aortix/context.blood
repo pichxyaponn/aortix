@@ -460,6 +460,24 @@ pub fn HostCtx.query_u64(c: HostCtx, key: str) -> Option<u64> {
     (try std.num.parse_u64(dec)).ok()
 }
 
+pub fn HostCtx.query_all_decoded(c: HostCtx, key: str) -> Vec<str> {
+    if c.query_raw.is_empty() {
+        return []
+    }
+    let qb = c.query_raw.view_of()
+    let kb: [u8] = key
+    find_all_query_values(qb, Span { start: 0u64, end: qb.len() }, kb)
+}
+
+pub fn HostCtx.query_all_decoded_opt(c: HostCtx, key: str) -> Vec<Option<str>> {
+    if c.query_raw.is_empty() {
+        return []
+    }
+    let qb = c.query_raw.view_of()
+    let kb: [u8] = key
+    find_all_query_values_opt(qb, Span { start: 0u64, end: qb.len() }, kb)
+}
+
 pub fn HostCtx.header(c: HostCtx, name_lower: str) -> Option<str> {
     lookup_header_in(c.headers_raw, name_lower)
 }
@@ -477,8 +495,20 @@ pub fn HostCtx.headers_all_opt(c: HostCtx, name_lower: str) -> Vec<Option<str>> 
     find_all_headers_opt(hb, Span { start: 0u64, end: hb.len() }, nb)
 }
 
+pub fn HostCtx.headers_view(c: HostCtx) -> [u8] from { c } {
+    c.headers_raw.view_of()
+}
+
 pub fn HostCtx.cookie(c: HostCtx, name: str) -> Option<str> {
     find_cookie_in_header_bytes(c.headers_raw.view_of(), name)
+}
+
+pub fn HostCtx.cookies_all(c: HostCtx, name: str) -> Vec<str> {
+    find_all_cookies_in_header_bytes(c.headers_raw.view_of(), name)
+}
+
+pub fn HostCtx.cookies_all_opt(c: HostCtx, name: str) -> Vec<Option<str>> {
+    find_all_cookies_opt_in_header_bytes(c.headers_raw.view_of(), name)
 }
 
 pub fn HostCtx.form(c: HostCtx, key: str) -> Option<str> {
@@ -491,6 +521,10 @@ pub fn HostCtx.form_or(c: HostCtx, key: str, fallback: str) -> str {
 
 pub fn HostCtx.body_bytes(c: HostCtx) -> std.bytes.Bytes {
     c.body_raw.clone()
+}
+
+pub fn HostCtx.body_view(c: HostCtx) -> [u8] from { c } {
+    c.body_raw.view_of()
 }
 
 pub fn HostCtx.body_str(c: HostCtx) -> str {

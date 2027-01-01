@@ -1,4 +1,4 @@
-# aortix (v0.5.1)
+# aortix (v0.5.2)
 
 > Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood (0.0.29) — explicit APIs, zero-allocation hot paths, Schema 422 + OpenAPI 3.1/Scalar, chunked streaming, native SSE, and microsecond in-memory tests. Predictable for humans and coding agents.
 

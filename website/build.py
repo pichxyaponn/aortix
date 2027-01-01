@@ -58,7 +58,7 @@ def read_meta() -> dict:
     bench_blood_raw = bench.get("meta", {}).get("versions", {}).get("blood", "")
     m_btc = re.search(r"0\.0\.\d+", bench_blood_raw)
     return {
-        "version": m_ver.group(1) if m_ver else "0.5.1",
+        "version": m_ver.group(1) if m_ver else "0.5.2",
         "toolchain": m_tc.group(1) if m_tc else "0.0.29",
         "bench_toolchain": m_btc.group(0) if m_btc else (m_tc.group(1) if m_tc else "0.0.29"),
         "bench": bench,
@@ -582,7 +582,7 @@ let item_schema = aortix.Schema.object()
     .strict()
 
 let app = aortix.App.new()
-    .with_openapi(aortix.OpenApiConfig { title: "Items API", version: "0.5.1", ..aortix.OpenApiConfig {} })
+    .with_openapi(aortix.OpenApiConfig { title: "Items API", version: "0.5.2", ..aortix.OpenApiConfig {} })
     .with_schema("CreateItem", move item_schema)
     .post("/api/v1/items") { ctx =>
         aortix.json_raw(ctx.body_str()).with_status(201u16)
@@ -745,7 +745,7 @@ app.listen_with_hub("127.0.0.1:8080", hub)?"""
         </div>
 
         <div class="bento-card bento-span-2">
-          <span class="bento-badge"><span class="pulse-dot"></span> Realtime &amp; Production · v0.5.1</span>
+          <span class="bento-badge"><span class="pulse-dot"></span> Realtime &amp; Production · v0.5.2</span>
           <h3>WebSockets, SSE, Streaming &amp; Uploads</h3>
           <p>Zero-dep RFC 6455 WebSockets (<code>WsHub</code>), lock-safe <code>SseHub</code>, RFC 9112 pull streams, GCRA <code>429</code> rate limits, multipart uploads, and Range <code>206</code>.</p>
           <div class="chip-row">

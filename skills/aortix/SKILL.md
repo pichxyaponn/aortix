@@ -10,7 +10,7 @@ Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood (`0.0.29`
 ## Install
 
 ```sh
-blood pkg add github:pichxyaponn/aortix@v0.5.1 --path packages/aortix --caps Clock,Fs,Net,Process,Scheduler,Stdio
+blood pkg add github:pichxyaponn/aortix@v0.5.2 --path packages/aortix --caps Clock,Fs,Net,Process,Scheduler,Stdio
 ```
 
 Or in `package.blood` (no `grants:` block needed):
@@ -24,7 +24,7 @@ Package {
     deps: [
         Dep {
             name: "aortix"
-            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.5.1", path: "packages/aortix" }
+            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.5.2", path: "packages/aortix" }
             caps: [.Clock, .Fs, .Net, .Process, .Scheduler, .Stdio]
         }
     ]
@@ -105,6 +105,13 @@ layer AppHost: aortix.HostHandler needs { std.sys.Clock } {
 ```
 
 Wire with `.host_get("/time", TAG_TIME)` and customize error JSON with `.on_error { ctx, err => ... }`.
+
+### `HostCtx`, auth order & in-memory test tips
+
+- **UTF-8 path/query & timestamps:** use `ctx.param_decoded(name)` and `ctx.query_decoded(key)` for percent-encoded non-ASCII slugs, and read `ctx.now_sec` (`i64` UTC epoch seconds) instead of hardcoding timestamps.
+- **Repeated query parameters in `HostHandler`:** use `ctx.query_all_decoded(key)` / `ctx.query_all_decoded_opt(key)` on `HostCtx` (never read private `ctx.query_raw`). On older pinned revisions before `HostCtx.query_all_decoded`, extract via `ctx.query_all_decoded(key)` in `App.before { mut ctx => ... }` and pass values through `ctx.set_local(...)` / `ctx.local(...)`.
+- **Auth before `.doc` schema validation:** `.doc(RouteDoc...)` runs automatic `422` validation before the handler body runs. Enforce authentication in `App.before` (or validate JSON manually after checking credentials in the handler) so unauthenticated requests return `401` rather than leaking schema `422` errors.
+- **Custom headers & assertions in tests:** `TestResponse` exposes `.status`, `.body`, `.raw`, and `.body_bytes` fields (there is no `.body_str()` method). For requests needing custom headers (`Authorization`, `Origin`, `Cookie`), call `app.handle_raw("POST /path HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ...\r\n...")`.
 
 ### Native SSE pub/sub & chunked pull streams
 

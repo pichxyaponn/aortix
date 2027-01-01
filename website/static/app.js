@@ -82,14 +82,14 @@
         cls: "ok",
         meta: "126B wire · 0 heap allocs · 0 arm64 spills",
         req: "GET /plaintext HTTP/1.1\nHost: 127.0.0.1:8080\nConnection: keep-alive\n\n",
-        res: "HTTP/1.1 200 OK\nServer: A\nDate: Tue, 30 Dec 2026 02:20:00 GMT\nContent-Length: 13\nContent-Type: text/plain\n\nHello, World!"
+        res: "HTTP/1.1 200 OK\nServer: A\nDate: Fri, 01 Jan 2027 15:00:00 GMT\nContent-Length: 13\nContent-Type: text/plain\n\nHello, World!"
       },
       create_ok: {
         status: "201 Created + SSE",
         cls: "ok",
         meta: "Schema validated · published to SseHub topic 'items'",
-        req: "POST /api/v1/items HTTP/1.1\nHost: 127.0.0.1:8080\nContent-Type: application/json\n\n{\n  \"title\": \"Ship aortix v0.3.0\"\n}",
-        res: "HTTP/1.1 201 Created\nContent-Type: application/json\nX-Content-Type-Options: nosniff\n\n{\"id\":1,\"title\":\"Ship aortix v0.3.0\",\"format\":\"full\"}\n\n--- pushed to subscribers on GET /events ---\nevent: item.created\nid: 2\ndata: Ship aortix v0.3.0\n"
+        req: "POST /api/v1/items HTTP/1.1\nHost: 127.0.0.1:8080\nContent-Type: application/json\n\n{\n  \"title\": \"Ship aortix v0.6.0\"\n}",
+        res: "HTTP/1.1 201 Created\nContent-Type: application/json\nX-Content-Type-Options: nosniff\n\n{\"id\":1,\"title\":\"Ship aortix v0.6.0\",\"format\":\"full\"}\n\n--- pushed to subscribers on GET /events ---\nevent: item.created\nid: 2\ndata: Ship aortix v0.6.0\n"
       },
       create_422: {
         status: "422 Unprocessable",
@@ -107,7 +107,7 @@
           "HTTP/1.1 200 OK\nContent-Type: text/event-stream\nCache-Control: no-cache, no-transform\nX-Accel-Buffering: no\nTransfer-Encoding: chunked\n\n",
           "retry: 3000\n\n",
           "event: connected\ndata: ready\n\n",
-          "event: item.created\nid: 2\ndata: Ship aortix v0.3.0\n\n",
+          "event: item.created\nid: 2\ndata: Ship aortix v0.6.0\n\n",
           ": keepalive\n\n"
         ]
       }

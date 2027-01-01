@@ -87,7 +87,8 @@ BLOOD_TYPES = {
     "SseConfig", "HostCtx", "HostHandler", "HttpError", "AccessLogger", "Package", "Dep",
     "Cookie", "SameSite", "BasicCreds", "RequestIdConfig", "RateLimiter", "RateLimitConfig",
     "RateLimitDecision", "ClientKeySource", "MultipartConfig", "MultipartForm", "MultipartPart",
-    "MultipartError",
+    "MultipartError", "ToSchema", "Model", "WsHub", "WsHandler", "WsConn", "WsFrame",
+    "WsAction", "WsConfig", "HostCall", "SharedRateLimitStore",
 }
 BLOOD_TOKEN_RE = re.compile(
     r"(?P<comment>///?[^\n]*)"
@@ -540,7 +541,7 @@ def render_shell(
   </footer>
   <div class="search-backdrop" data-search-backdrop data-index-url="{base}/search.json" role="dialog" aria-modal="true" aria-label="Search docs">
     <div class="search-dialog">
-      <input class="search-input" type="search" data-search-input placeholder="Search docs (routes, 422, SSE, SseHub, benchmarks...)" />
+      <input class="search-input" type="search" data-search-input placeholder="Search docs (routes, ToSchema, 422, SSE, WebSockets, benchmarks...)" />
       <div class="search-results" data-search-results></div>
     </div>
   </div>
@@ -577,20 +578,23 @@ pub fn main() fails { std.sys.IoError, std.Malformed } {
     }
 }"""
     tab_schema = """\
-let item_schema = aortix.Schema.object()
-    .prop("title", aortix.Schema.string().min_len(1u64).max_len(200u64))
-    .strict()
+@derive(std.Json, aortix.ToSchema)
+@aortix.ToSchema(strict: true)
+struct CreateItem {
+    @aortix.ToSchema(min_len: 1, max_len: 200)
+    pub title: str
+}
 
 let app = aortix.App.new()
-    .with_openapi(aortix.OpenApiConfig { title: "Items API", version: "0.5.2", ..aortix.OpenApiConfig {} })
-    .with_schema("CreateItem", move item_schema)
+    .with_openapi(aortix.OpenApiConfig { title: "Items API", version: "0.1.0", ..aortix.OpenApiConfig {} })
+    .with_model(aortix.model<CreateItem>())
     .post("/api/v1/items") { ctx =>
         aortix.json_raw(ctx.body_str()).with_status(201u16)
     }
     .doc(
         aortix.RouteDoc.new("Create item")
-            .with_body(aortix.Schema.ref_name("CreateItem"))
-            .with_response(201u16, "Created", aortix.Schema.ref_name("CreateItem"))
+            .with_body_ref<CreateItem>()
+            .with_response_ref<CreateItem>(201u16, "Created")
     )"""
     tab_sse = """\
 let hub = aortix.SseHub.default()
@@ -622,7 +626,7 @@ app.listen_with_hub("127.0.0.1:8080", hub)?"""
         <div class="eyebrow"><span class="pulse-dot"></span> Blood {html.escape(meta['toolchain'])} · Zero Deps · Blood Scan Grade A</div>
         <h1>Fast, zero-dependency, <span class="text-grad">contract-first</span> HTTP/1.1 for Blood.</h1>
         <p class="hero-sub">
-          Explicit APIs, zero-alloc hot paths, single-source <code>422</code> + Scalar UI, and native SSE —
+          Explicit APIs, zero-alloc hot paths, <code>@derive(ToSchema)</code> OpenAPI 3.1 + <code>422</code>, native SSE &amp; WebSockets —
           <strong>1 dependency, 0 Grants</strong>, built for humans and coding agents.
         </p>
         <div class="cta-row">
@@ -792,7 +796,7 @@ app.listen_with_hub("127.0.0.1:8080", hub)?"""
 """
     return render_shell(
         title=f"aortix v{meta['version']} — Fast, zero-dependency, contract-first HTTP/1.1 for Blood",
-        description="Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood with explicit APIs, zero-alloc hot paths, Schema 422 + OpenAPI 3.1/Scalar, and native SSE.",
+        description="Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood with @derive(ToSchema) OpenAPI 3.1 + 422, zero-alloc hot paths, native SSE, and RFC 6455 WebSockets.",
         body_html=body,
         base=base,
         version=meta["version"],
@@ -903,7 +907,7 @@ def generate_llms_txt(meta: dict) -> str:
     lines = [
         f"# aortix (v{meta['version']})",
         "",
-        f"> Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood ({meta['toolchain']}) — explicit APIs, zero-allocation hot paths, Schema 422 + OpenAPI 3.1/Scalar, chunked streaming, native SSE, and microsecond in-memory tests. Predictable for humans and coding agents.",
+        f"> Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood ({meta['toolchain']}) — explicit APIs, zero-allocation hot paths, @derive(aortix.ToSchema) OpenAPI 3.1 + 422 + Scalar, chunked streaming, native SSE, RFC 6455 WebSockets, and microsecond in-memory tests. Predictable for humans and coding agents.",
         "",
         "## Start here",
         f"- [Coding Agent Skill (SKILL.md)]({RAW_BASE}/skills/aortix/SKILL.md): drop-in skill for Claude Code, Codex, and Antigravity.",
@@ -923,6 +927,7 @@ def generate_llms_txt(meta: dict) -> str:
             f"- [Tasks REST CRUD API]({REPO_URL}/tree/main/examples/tasks_api): full CRUD + Schema 422 validation + atomic JSON store.",
             f"- [Live Events (SSE)]({REPO_URL}/tree/main/examples/live_events): SSE rooms, Last-Event-ID replay, background fork ticker, token pull stream.",
             f"- [Notes SQLite (`bsqlite` + FTS5)]({REPO_URL}/tree/main/examples/notes_sqlite): pure-Blood SQLite CRUD, FTS5 full-text search, Schema 422, SSE broadcast, Scalar /docs.",
+            f"- [Live Chat (WebSockets)]({REPO_URL}/tree/main/examples/live_chat): native RFC 6455 WebSocket rooms, cross-worker WsHub, HTTP broadcast bridge, Schema 422, Scalar /docs.",
             f"- [Security policy]({RAW_BASE}/SECURITY.md)",
             f"- [Raw benchmark results JSON]({RAW_BASE}/bench_results.json)",
             "",

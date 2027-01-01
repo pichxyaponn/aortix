@@ -1,6 +1,6 @@
 # aortix (v0.6.0)
 
-> Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood (0.0.30) — explicit APIs, zero-allocation hot paths, Schema 422 + OpenAPI 3.1/Scalar, chunked streaming, native SSE, and microsecond in-memory tests. Predictable for humans and coding agents.
+> Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood (0.0.30) — explicit APIs, zero-allocation hot paths, @derive(aortix.ToSchema) OpenAPI 3.1 + 422 + Scalar, chunked streaming, native SSE, RFC 6455 WebSockets, and microsecond in-memory tests. Predictable for humans and coding agents.
 
 ## Start here
 - [Coding Agent Skill (SKILL.md)](https://raw.githubusercontent.com/pichxyaponn/aortix/main/skills/aortix/SKILL.md): drop-in skill for Claude Code, Codex, and Antigravity.
@@ -22,5 +22,6 @@
 - [Tasks REST CRUD API](https://github.com/pichxyaponn/aortix/tree/main/examples/tasks_api): full CRUD + Schema 422 validation + atomic JSON store.
 - [Live Events (SSE)](https://github.com/pichxyaponn/aortix/tree/main/examples/live_events): SSE rooms, Last-Event-ID replay, background fork ticker, token pull stream.
 - [Notes SQLite (`bsqlite` + FTS5)](https://github.com/pichxyaponn/aortix/tree/main/examples/notes_sqlite): pure-Blood SQLite CRUD, FTS5 full-text search, Schema 422, SSE broadcast, Scalar /docs.
+- [Live Chat (WebSockets)](https://github.com/pichxyaponn/aortix/tree/main/examples/live_chat): native RFC 6455 WebSocket rooms, cross-worker WsHub, HTTP broadcast bridge, Schema 422, Scalar /docs.
 - [Security policy](https://raw.githubusercontent.com/pichxyaponn/aortix/main/SECURITY.md)
 - [Raw benchmark results JSON](https://raw.githubusercontent.com/pichxyaponn/aortix/main/bench_results.json)

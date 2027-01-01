@@ -84,6 +84,7 @@ priv fn build_app() -> aortix.App<()> {
 ```
 
 - Attach `.doc(RouteDoc...)` immediately after a route to enable automatic `422` validation across `path`, `query`, `header`, `cookie`, and JSON `body` plus AOT `/openapi.json` and `/docs` (Scalar UI).
+- Use `aortix.parse_json_validated<T>(ctx.body_str())` for one-liner schema validation + JSON decode (`Result<T, Res>`), and `@aortix.ToSchema(name: "...")` to override the default module-qualified OpenAPI model name.
 - Opt out of runtime validation when docs-only is desired via `.with_params_doc_only()` / `.with_body_doc_only()`.
 
 ### `HostHandler` (Filesystem, Clock, or `bsqlite` I/O)

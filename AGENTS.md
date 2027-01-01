@@ -113,9 +113,9 @@ Respect these verified compiler/runtime laws to avoid dead ends:
 | `verify_aortix.py` | Live socket regression suite (20 suites covering features, chunked req/res, SSE pub/sub/replay/heartbeat/backpressure/SHUT_WR, WebSocket 1w/2w rooms/fragmentation/1001/1002/1007/1009, contract `422`, gzip, ETag/304, Range `206`/`416`, GCRA `429`, multipart upload, OpenAPI/Scalar, burst, timeouts, SIGTERM 1w+2w, live `tasks_api`, `url_shortener`, `live_events`, `notes_sqlite`, `live_chat`) |
 | `scripts/check_release_hygiene.sh` | Pre-release hygiene, `SECURITY.md`, toolchain pin parity, Quick Start compile/lint, and README-vs-`bench_results.json` parity gate |
 | `scripts/check_hotpath_spills.sh` | Static register-spill gate (`spills=0` on arm64, `<=32` on x86_64 for `aortix.App.dispatch_slow`) |
-| `scripts/check_pkg_consumer.sh` | External `blood pkg` consumer smoke check (v0.1 + v0.2 + v0.3 + v0.4 public APIs; catches library manifest/host-layer regressions) |
-| `bench_aortix.py` | Interleaved benchmark script (`AORTIX_BENCH_DIR`, `--min-static-ratio`, `bench_results.json`) |
-| `.github/workflows/ci.yml` | CI workflow enforcing tests, lint, live compliance, and consumer installability |
+| `scripts/check_pkg_consumer.sh` | External `blood pkg` consumer smoke check (v0.1–v0.6 public APIs including WebSockets & `@derive(ToSchema)`; catches library manifest/host-layer regressions) |
+| `bench_aortix.py` | Interleaved benchmark script (`AORTIX_BENCH_DIR`, `--summary`, `--min-static-ratio`, `bench_results.json`) |
+| `.github/workflows/ci.yml` | CI workflow (`macos-15`, `ubuntu-latest`, `docker-template`) enforcing tests, lint, live compliance, consumer installability, and Docker smoke build |
 
 ## Repository Hygiene
 

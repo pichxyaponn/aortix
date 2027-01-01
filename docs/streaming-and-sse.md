@@ -1,6 +1,6 @@
-# Streaming & Native SSE
+# Streaming, SSE & WebSockets
 
-Native **RFC 9112 chunked streaming** and **WHATWG HTML §9.2.6 SSE** powered by a lock-safe, HashDoS-immune `SseHub`.
+Native **RFC 9112 chunked streaming**, **WHATWG HTML §9.2.6 SSE** (`SseHub`), and **zero-dep RFC 6455 WebSockets** (`WsHub`) powered by lock-safe, HashDoS-immune pub/sub.
 
 ## Chunked responses & pull generators
 

@@ -12,7 +12,7 @@ Internet (HTTPS / HTTP/2 / HTTP/3)
 
 ## Docker (multi-stage, non-root, graceful `SIGTERM`)
 
-[`template/Dockerfile`](https://github.com/pichxyaponn/aortix/blob/main/template/Dockerfile) builds a portable `--opt 3 --lto thin` binary (`BLOOD_CPU=generic`) with SHA-256 verified Blood `0.0.30` and `clang-19`/`lld-19`, runs `--frozen` checks/tests, and ships a minimal non-root image with `STOPSIGNAL SIGTERM`:
+[`template/Dockerfile`](https://github.com/pichxyaponn/aortix/blob/main/template/Dockerfile) builds a portable `--opt 3 --lto thin` binary on `debian:trixie-slim` (SHA-256 verified Blood `0.0.30`, `clang-19`/`lld-19`, `--frozen` tests) and ships a non-root `debian:trixie-slim` runtime with `STOPSIGNAL SIGTERM`:
 
 ```sh
 cd template
@@ -23,9 +23,9 @@ docker run --rm -p 8080:8080 my-aortix-app
 - Always use exec-form `ENTRYPOINT` (`["/usr/local/bin/my_app"]`) so PID 1 receives `SIGTERM` directly and drains in-flight requests + SSE streams cleanly within `shutdown_timeout_sec`.
 - Set `AppConfig.shutdown_timeout_sec` slightly below your orchestrator's `stop_grace_period` / Kubernetes `terminationGracePeriodSeconds`.
 
-## Nginx config for SSE
+## Nginx config for SSE & WebSockets
 
-`aortix` sends `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no` automatically.
+`aortix` sends `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no` automatically for SSE, and proxies cleanly behind TLS-terminating `wss://` upstreams:
 
 ```nginx
 location /events {
@@ -33,6 +33,14 @@ location /events {
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_buffering off;
+    proxy_read_timeout 3600s;
+}
+
+location /ws/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "Upgrade";
     proxy_read_timeout 3600s;
 }
 ```
@@ -55,6 +63,7 @@ location /events {
 ## Security posture
 
 - **HTTP/1.1 anti-smuggling:** Strict `tchar` + single `Host`, blocks `TE+CL`, duplicate `TE`, bare LF, and bad `chunk-ext`.
+- **WebSocket hardening (`WsConfig`):** Bounded `max_frame_bytes` (64 KiB), `max_message_bytes` (256 KiB), `max_write_buf` (256 KiB), `max_rooms` (1024), `max_conns` (4096), `ping_interval_sec` (30s); enforces RFC 6455 masking, RSV=0, minimal length encoding, UTF-8, valid close codes, and `1001 Going Away` on `SIGTERM`.
 - **Header, cookie & upload safety:** CRLF/NUL guards everywhere; RFC 6265bis case-insensitive `__Host-`/`__Secure-` checks; duplicate `Content-Type`/boundary/header rejection and `/` + `\` filename sanitization in `multipart/form-data`.
 - **Static & DoS guards:** Single-open `ReadNonBlockNoFollow` symlink/FIFO containment, multi-range `200` fallback, raw-byte rightmost `X-Forwarded-For` IP extraction, bounded GCRA rate limiting (`429`), `O(n log n)` deep duplicate-key checks, and 64-issue `422` cap.
 - **Supply chain:** Zero external deps, 40-char SHA-pinned CI actions, **Blood Scan Grade A** (`Gate: Clear`).

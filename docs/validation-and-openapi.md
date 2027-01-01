@@ -21,8 +21,8 @@ pub struct CreateTask {
 }
 ```
 
-- **Structs & unit enums:** `Option<T>` and fields with `= default` become optional automatically; `///` doc comments populate OpenAPI `description`; narrow integers (`u8`/`u16`/`u32`/`i8`/`i16`/`i32`) and numeric refined types (`type Port = u16 where 1 <= self && self <= 65535`) carry bounds automatically.
-- **Attributes (`@aortix.ToSchema(...)`):** Header supports `strict`, `rename_all`, `description`, `example`, `nullable`. Fields support `rename`, `min_len`, `max_len`, `min`, `max`, `min_f64`, `max_f64`, `min_items`, `max_items`, `format`, `values`, `example`, `description`, `nullable`, `optional`, `skip`.
+- **Structs & unit enums:** `Option<T>` and fields with `= default` become optional automatically; `///` doc comments populate OpenAPI `description`; narrow integers (`u8`/`u16`/`u32`/`i8`/`i16`/`i32`) and numeric refined types (`type Port = u16 where 1 <= self && self <= 65535`) carry bounds automatically; schema names default to module-qualified names (e.g. `my_app.CreateTask`, overridable with `name: "..."`).
+- **Attributes (`@aortix.ToSchema(...)`):** Header supports `name`, `strict`, `rename_all`, `description`, `example`, `nullable`. Fields support `rename`, `min_len`, `max_len`, `min`, `max`, `min_f64`, `max_f64`, `min_items`, `max_items`, `format`, `values`, `example`, `description`, `nullable`, `optional`, `skip`.
 - **One-liner decode + validate:** `aortix.parse_json_validated<CreateTask>(ctx.body_str())` validates and decodes into `Result<CreateTask, Res>`.
 
 ## Attach `RouteDoc`

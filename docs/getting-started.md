@@ -9,7 +9,7 @@ Zero-dependency HTTP/1.1 web framework for [Blood](https://blood-lang.org) (`0.0
 
 ## Option 1: Copy `template/` (fastest)
 
-Includes REST routes, Schema `422`, Scalar `/docs`, native SSE (`/events`), `HostHandler`, and unit tests.
+Includes REST routes, `@derive(std.Json, aortix.ToSchema)` + `422` validation, Scalar `/docs`, native SSE (`/events`), `HostHandler`, multi-stage `Dockerfile`, and unit tests.
 
 ```sh
 git clone --depth 1 https://github.com/pichxyaponn/aortix.git /tmp/aortix-src

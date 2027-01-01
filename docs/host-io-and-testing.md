@@ -34,8 +34,8 @@ layer MyHost: aortix.HostHandler needs { std.sys.Clock } {
 ## 3. Access logging & multi-worker
 
 - **Logging:** Enable `.with_access_log()` with `AccessLogger.Stderr`, `AccessLogger.JsonStderr` (structured JSON with `request_id`), `AccessLogger.None`, or a custom layer.
-- **1 worker (`App<S>`):** `app.listen(addr)?` / `app.listen_with_hub(addr, hub)?`.
-- **N workers (`App<()>`):** Implement `layer MyFactory: aortix.AppFactory` and call `aortix.serve(addr, workers)?` or `aortix.serve_with_hub(addr, workers, hub)?`.
+- **1 worker (`App<S>`):** `app.listen(addr)?`, `app.listen_with_hub(addr, sse_hub)?`, `app.listen_ws(addr, ws_hub)?`, or `app.listen_with_hubs(addr, sse_hub, ws_hub)?` (plus `listen_mut*` variants).
+- **N workers (`App<()>`):** Implement `layer MyFactory: aortix.AppFactory` and call `aortix.serve(addr, workers)?`, `aortix.serve_with_hub(addr, workers, sse_hub)?`, `aortix.serve_ws(addr, workers, ws_hub)?`, or `aortix.serve_with_hubs(addr, workers, sse_hub, ws_hub)?`.
 
 ## 4. In-memory testing (`blood test`)
 

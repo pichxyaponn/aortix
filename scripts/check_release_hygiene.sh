@@ -7,16 +7,19 @@ cd "$ROOT"
 fail=0
 
 STRICT_BENCH=0
+POST_RELEASE=0
 if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
   STRICT_BENCH=1
 fi
 for arg in "$@"; do
   if [ "$arg" = "--strict-bench" ]; then
     STRICT_BENCH=1
+  elif [ "$arg" = "--post-release" ]; then
+    POST_RELEASE=1
   fi
 done
 
-echo "Checking release hygiene in $ROOT (strict_bench=$STRICT_BENCH) ..."
+echo "Checking release hygiene in $ROOT (strict_bench=$STRICT_BENCH post_release=$POST_RELEASE) ..."
 
 # 1. Required files
 for f in LICENSE README.md SECURITY.md workspace.blood packages/aortix/package.blood; do
@@ -157,7 +160,7 @@ PY
 fi
 
 # 7. All Blood toolchain version references across docs/CI/scripts must match workspace.blood
-if ! STRICT_BENCH="$STRICT_BENCH" python3 - <<'PY'
+if ! STRICT_BENCH="$STRICT_BENCH" POST_RELEASE="$POST_RELEASE" python3 - <<'PY'
 import json, os, re, sys
 
 strict_bench = os.environ.get("STRICT_BENCH") == "1"
@@ -208,10 +211,33 @@ for path in files:
 if os.path.isfile("SECURITY.md"):
     with open("SECURITY.md", encoding="utf-8") as f:
         sec_txt = f.read()
+    with open("packages/aortix/package.blood", encoding="utf-8") as pf:
+        pm = re.search(r'^\s*version:\s*"(\d+\.\d+)\.\d+"', pf.read(), re.M)
+    minor_prefix = pm.group(1) if pm else "0.6"
     if f"Blood (`{pin}`)" not in sec_txt:
         errs.append(f"SECURITY.md scope note missing current Blood (`{pin}`)")
-    if not re.search(rf"^\|\s*`0\.5\.[^`]*`\s*\|\s*`{re.escape(pin)}`\s*\|\s*Yes\s*\|", sec_txt, re.M):
-        errs.append(f"SECURITY.md active 0.5.x row does not match Blood toolchain {pin}")
+    if not re.search(rf"^\|\s*`{re.escape(minor_prefix)}\.[^`]*`\s*\|\s*`{re.escape(pin)}`\s*\|\s*Yes\s*\|", sec_txt, re.M):
+        errs.append(f"SECURITY.md active {minor_prefix}.x row does not match Blood toolchain {pin}")
+if os.path.isfile("template/Dockerfile"):
+    with open("template/Dockerfile", encoding="utf-8") as df:
+        df_txt = df.read()
+    from_images = re.findall(r"^\s*FROM\s+([^\s]+)(?:\s+AS\s+\S+)?\s*$", df_txt, re.M | re.I)
+    if len(from_images) >= 2 and len(set(from_images)) != 1:
+        errs.append(f"template/Dockerfile builder/runtime base images differ ({', '.join(from_images)}); align them to avoid glibc mismatch")
+    m_bv = re.search(r"^\s*ARG\s+BLOOD_VERSION=([0-9]+\.[0-9]+\.[0-9]+)\s*$", df_txt, re.M)
+    if not m_bv or m_bv.group(1) != pin:
+        errs.append(f"template/Dockerfile ARG BLOOD_VERSION does not match workspace.blood ({pin})")
+if os.environ.get("POST_RELEASE") == "1":
+    with open("packages/aortix/package.blood", encoding="utf-8") as pf:
+        vm = re.search(r'^\s*version:\s*"([^"]+)"', pf.read(), re.M)
+    want_tag = f"v{vm.group(1)}" if vm else ""
+    if want_tag and os.path.isfile("template/package.blood"):
+        with open("template/package.blood", encoding="utf-8") as tf:
+            t_txt = tf.read()
+        if f'tag: "{want_tag}"' not in t_txt:
+            errs.append(f"template/package.blood does not pin tag: \"{want_tag}\"")
+        if not os.path.isfile("template/package.lock"):
+            errs.append("template/package.lock is missing")
 if errs:
     for e in errs:
         print(f"FAIL: {e}", file=sys.stderr)

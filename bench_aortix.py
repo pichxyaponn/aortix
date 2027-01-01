@@ -461,9 +461,19 @@ def main() -> None:
         action="store_true",
         help="Validate existing bench_results.json against --min-static-ratio without running benchmarks",
     )
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="Print a concise Markdown/text summary of existing bench_results.json (medians, p50/p99, RSS, drift, cold start)",
+    )
     args = parser.parse_args()
 
     out_path = os.path.join(AORTIX_DIR, "bench_results.json")
+    if args.summary:
+        with open(out_path) as f:
+            existing = json.load(f)
+        print_summary(existing)
+        return
     if args.check_only:
         with open(out_path) as f:
             existing = json.load(f)
@@ -632,6 +642,38 @@ def main() -> None:
         json.dump(results, f, indent=2)
     print(f"\nSaved {out_path}", flush=True)
     check_ratios(results, args.min_static_ratio)
+
+
+def print_summary(results: dict) -> None:
+    meta = results.get("meta", {})
+    vers = meta.get("versions", {})
+    print(
+        f"aortix={vers.get('aortix', '?')} blood={vers.get('blood', '?')} "
+        f"cpu={meta.get('cpu', '?')} rounds={meta.get('rounds', '?')} "
+        f"sha={str(meta.get('source_sha256', ''))[:12]}"
+    )
+    total_err = 0
+    for sc_name, targets in results.get("scenarios", {}).items():
+        td = results.get("thermal_drift", {}).get(sc_name, {})
+        sc_err = sum(v.get("total_err", 0) for v in targets.values() if isinstance(v, dict))
+        total_err += sc_err
+        print(
+            f"\n=== {sc_name} (drift={td.get('detected')} affected={td.get('affected_targets')}/{td.get('total_targets')} err={sc_err}) ==="
+        )
+        for k, v in targets.items():
+            if not isinstance(v, dict) or "median" not in v:
+                continue
+            p50 = f"{v['p50_ms_med']:.3f}" if v.get("p50_ms_med") is not None else "-"
+            p99 = f"{v['p99_ms_med']:.3f}" if v.get("p99_ms_med") is not None else "-"
+            print(
+                f"  {k:15s} med={round(v['median']):>10,}  rss={v.get('srv_rss_mb', 0):5.1f}MB  "
+                f"p50={p50}  p99={p99}  srv={v.get('srv_cpu_med', 0):5.1f}%  err={v.get('total_err', 0)}"
+            )
+    if results.get("startup_ms"):
+        print("\n=== startup_ms ===")
+        for k, v in results["startup_ms"].items():
+            print(f"  {k:15s} med={v['median_ms']:6.2f}ms [{v['min_ms']:6.2f}..{v['max_ms']:6.2f}ms]")
+    print(f"\nTOTAL_ERR={total_err}")
 
 
 if __name__ == "__main__":

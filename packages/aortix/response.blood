@@ -592,7 +592,12 @@ pub fn sanitize_header_value(s: str, fallback: str) -> str {
 
 pub fn Res.with_header(move r: Res, name: str, value: str) -> Res {
     if is_safe_header_name(name) && is_safe_header_part(value) {
-        r.headers.push(Header { name: name.clone(), value: value.clone() })
+        let nb: [u8] = name
+        if eq_ignore_ascii_case(nb, 0u64, nb.len(), "content-type") {
+            r.content_type = value.clone()
+        } else {
+            r.headers.push(Header { name: name.clone(), value: value.clone() })
+        }
     }
     r
 }
@@ -606,7 +611,12 @@ pub fn Res.with_content_type(move r: Res, ct: str) -> Res {
 
 pub fn Res.add_header(mut r: Res, name: str, value: str) {
     if is_safe_header_name(name) && is_safe_header_part(value) {
-        r.headers.push(Header { name: name.clone(), value: value.clone() })
+        let nb: [u8] = name
+        if eq_ignore_ascii_case(nb, 0u64, nb.len(), "content-type") {
+            r.content_type = value.clone()
+        } else {
+            r.headers.push(Header { name: name.clone(), value: value.clone() })
+        }
     }
 }
 
@@ -759,6 +769,32 @@ priv fn set_io_err(mut res: Res, kind: std.sys.IoKind) {
     }
 }
 
+// Validates a developer-configured root directory (allows absolute `/var/www` and `./rel`,
+// forbids NUL bytes and `..` traversal segments).
+pub fn is_safe_root_dir(path: str) -> bool {
+    if path.is_empty() {
+        return false
+    }
+    let b: [u8] = path
+    let i: u64 = 0u64
+    let len = b.len()
+    while i < len {
+        let seg_start = i
+        while i < len && b[i] != 47u8 && b[i] != 92u8 {
+            if b[i] == 0u8 {
+                return false
+            }
+            i += 1u64
+        }
+        let seg_len = i - seg_start
+        if seg_len == 2u64 && b[seg_start] == 46u8 && b[seg_start + 1u64] == 46u8 {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
 priv fn etag_matches(if_none_match: str, etag: str) -> bool {
     let b: [u8] = if_none_match
     let target: [u8] = etag
@@ -768,27 +804,72 @@ priv fn etag_matches(if_none_match: str, etag: str) -> bool {
         while i < len && (b[i] == 32u8 || b[i] == 9u8 || b[i] == 44u8) {
             i += 1u64
         }
-        let tok_start = i
+        if i >= len {
+            break
+        }
+        // RFC 9110 §13.1.2: unquoted `*` (followed by OWS, comma, or end) matches any representation.
+        if b[i] == 42u8 {
+            let k = i + 1u64
+            while k < len && (b[k] == 32u8 || b[k] == 9u8) {
+                k += 1u64
+            }
+            if k >= len || b[k] == 44u8 {
+                return true
+            }
+            i = k
+            while i < len && b[i] != 44u8 {
+                i += 1u64
+            }
+            continue
+        }
+        // Optional weak prefix `W/`
+        let tag_start = i
+        if i + 1u64 < len && b[i] == 87u8 && b[i + 1u64] == 47u8 {
+            tag_start = i + 2u64
+        }
+        if tag_start < len && b[tag_start] == 34u8 {
+            let j = tag_start + 1u64
+            while j < len && b[j] != 34u8 {
+                j += 1u64
+            }
+            if j >= len {
+                return false
+            }
+            let tag_end = j + 1u64
+            let after = tag_end
+            while after < len && (b[after] == 32u8 || b[after] == 9u8) {
+                after += 1u64
+            }
+            if after >= len || b[after] == 44u8 {
+                if eq_bytes(b, tag_start, tag_end, target) {
+                    return true
+                }
+                i = if after < len { after + 1u64 } else { after }
+            } else {
+                i = after
+                while i < len && b[i] != 44u8 {
+                    i += 1u64
+                }
+            }
+            continue
+        }
+        // Malformed unquoted token: skip to next comma.
         while i < len && b[i] != 44u8 {
             i += 1u64
         }
-        let tok_end = i
-        while tok_end > tok_start && (b[tok_end - 1u64] == 32u8 || b[tok_end - 1u64] == 9u8) {
-            tok_end -= 1u64
+    }
+    false
+}
+
+priv fn etag_matches_any(lines: [Option<str>], etag: str) -> bool {
+    let i: u64 = 0u64
+    while i < lines.len() {
+        if lines[i] is .Some(line) {
+            if etag_matches(line, etag) {
+                return true
+            }
         }
-        if tok_end - tok_start == 1u64 && b[tok_start] == 42u8 {
-            return true
-        }
-        let cmp_start = tok_start
-        if tok_end - cmp_start >= 2u64 && b[cmp_start] == 87u8 && b[cmp_start + 1u64] == 47u8 {
-            cmp_start += 2u64
-        }
-        if eq_bytes(b, cmp_start, tok_end, target) {
-            return true
-        }
-        if i < len && b[i] == 44u8 {
-            i += 1u64
-        }
+        i += 1u64
     }
     false
 }
@@ -798,6 +879,7 @@ pub struct File304Hint {
     pub is_file_304: bool = false
     pub compressible: bool = false
     pub body_len: u64 = 0u64
+    pub would_gzip: bool = true
 }
 
 @derive(Copy)
@@ -990,9 +1072,11 @@ priv fn read_checked_regular_file(
     max_file_bytes: u64,
     override_ct: Option<str>,
     req_method: Method,
-    if_none_match: Option<str>,
+    if_none_match_lines: [Option<str>],
     range_hdr: Option<str>,
     if_range_hdr: Option<str>,
+    gzip_check: Option<CompressionConfig>,
+    client_accepts_gzip: bool,
 ) -> File304Hint needs { std.sys.Fs } {
     if !is_within_root(target_real, root_real) {
         set_file_err(mut res, 403u16, "Forbidden")
@@ -1028,19 +1112,41 @@ priv fn read_checked_regular_file(
     let is_conditional_ok = res.status == 200u16 && (req_method == .Get || req_method == .Head)
 
     if is_conditional_ok {
-        if if_none_match is .Some(inm) {
-            if etag_matches(inm, etag) {
+        if !if_none_match_lines.is_empty() {
+            if max_file_bytes > 0u64 && st.len > max_file_bytes {
+                set_file_err(mut res, 413u16, "Payload Too Large")
+                return File304Hint {}
+            }
+            if etag_matches_any(if_none_match_lines, etag) {
                 let effective_ct = match override_ct {
                     .Some(ct) => ct
                     .None => res.content_type
                 }
                 let comp = is_compressible_content_type(effective_ct)
+                let would_gzip = comp
+                if comp && client_accepts_gzip {
+                    if gzip_check is .Some(ccfg) {
+                        if ccfg.enabled && st.len >= ccfg.min_bytes {
+                            match read_fd_exact_range(fd, 0u64, st.len) {
+                                .Ok(buf) => {
+                                    let gz = std.compress.gzip.compress_level(buf.view_of(), clamp_gzip_level(ccfg.level))
+                                    would_gzip = !gz.is_empty() && gz.len() < st.len
+                                }
+                                .Err(_) => {
+                                    would_gzip = false
+                                }
+                            }
+                        } else {
+                            would_gzip = false
+                        }
+                    }
+                }
                 res.status = 304u16
                 res.content_type = ""
                 res.body = .Text { text: "" }
                 res.add_header("ETag", etag)
                 res.add_header("Accept-Ranges", "bytes")
-                return File304Hint { is_file_304: true, compressible: comp, body_len: st.len }
+                return File304Hint { is_file_304: true, compressible: comp, body_len: st.len, would_gzip: would_gzip }
             }
         }
         if range_hdr is .Some(rh) {
@@ -1111,13 +1217,15 @@ priv fn read_checked_regular_file(
     File304Hint {}
 }
 
-pub fn resolve_file_body_full_hint(
+pub fn resolve_file_body_multi_hint(
     mut res: Res,
     max_file_bytes: u64,
     req_method: Method,
-    if_none_match: Option<str>,
+    if_none_match_lines: [Option<str>],
     range_hdr: Option<str>,
     if_range_hdr: Option<str>,
+    gzip_check: Option<CompressionConfig>,
+    client_accepts_gzip: bool,
 ) -> File304Hint needs { std.sys.Fs } {
     let target_info: Option<(str, str)> = match res.body {
         .File { path, root } => .Some((path.clone(), root.clone()))
@@ -1126,14 +1234,14 @@ pub fn resolve_file_body_full_hint(
     let .Some((path, root)) = target_info else {
         return File304Hint {}
     }
-    if !is_safe_file_path(path) {
-        set_file_err(mut res, 403u16, "Forbidden")
-        return File304Hint {}
-    }
     let base_root = if root.is_empty() {
+        if !is_safe_file_path(path) {
+            set_file_err(mut res, 403u16, "Forbidden")
+            return File304Hint {}
+        }
         "."
     } else {
-        if !is_safe_file_path(root) {
+        if !is_safe_root_dir(root) || !is_safe_root_dir(path) {
             set_file_err(mut res, 403u16, "Forbidden")
             return File304Hint {}
         }
@@ -1184,12 +1292,50 @@ pub fn resolve_file_body_full_hint(
             max_file_bytes,
             .Some("text/html; charset=utf-8"),
             req_method,
-            if_none_match,
+            if_none_match_lines,
             range_hdr,
             if_range_hdr,
+            gzip_check,
+            client_accepts_gzip,
         )
     }
-    read_checked_regular_file(mut res, target_real, root_real, max_file_bytes, .None, req_method, if_none_match, range_hdr, if_range_hdr)
+    read_checked_regular_file(
+        mut res,
+        target_real,
+        root_real,
+        max_file_bytes,
+        .None,
+        req_method,
+        if_none_match_lines,
+        range_hdr,
+        if_range_hdr,
+        gzip_check,
+        client_accepts_gzip,
+    )
+}
+
+pub fn resolve_file_body_full_hint(
+    mut res: Res,
+    max_file_bytes: u64,
+    req_method: Method,
+    if_none_match: Option<str>,
+    range_hdr: Option<str>,
+    if_range_hdr: Option<str>,
+) -> File304Hint needs { std.sys.Fs } {
+    let lines: Vec<Option<str>> = []
+    if if_none_match is .Some(v) {
+        lines.push(.Some(v.clone()))
+    }
+    resolve_file_body_multi_hint(
+        mut res,
+        max_file_bytes,
+        req_method,
+        lines.view_of(),
+        range_hdr,
+        if_range_hdr,
+        .None,
+        false,
+    )
 }
 
 pub fn resolve_file_body_conditional_hint(
@@ -1290,7 +1436,7 @@ priv fn write_stream_head(
     if !omit_framing && use_chunked {
         out.push_str("\r\nTransfer-Encoding: chunked")
     }
-    if !res.content_type.is_empty() {
+    if !res.content_type.is_empty() && !res_has_header_ci(res.headers.view_of(), "content-type") {
         out.push_str("\r\nContent-Type: ")
         if is_safe_header_part(res.content_type) {
             out.push_str(res.content_type)
@@ -1347,7 +1493,7 @@ priv fn write_res_wire(
         out.push_str("\r\nContent-Length: ")
         out.push_u64(body_len)
     }
-    if !res.content_type.is_empty() {
+    if !res.content_type.is_empty() && !res_has_header_ci(res.headers.view_of(), "content-type") {
         out.push_str("\r\nContent-Type: ")
         if is_safe_header_part(res.content_type) {
             out.push_str(res.content_type)

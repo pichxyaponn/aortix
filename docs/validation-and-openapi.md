@@ -1,26 +1,29 @@
 # Validation & OpenAPI 3.1
 
-Declare `.doc(RouteDoc.new(...)...)` once to get **automatic `422` validation**, **AOT `/openapi.json` (3.1.0)**, and **Scalar UI on `/docs`**.
+Derive `aortix.ToSchema` on your request/response structs and attach `.doc(RouteDoc...)` once to get **automatic `422` validation**, **AOT `/openapi.json` (3.1.0)**, and **Scalar UI on `/docs`**.
 
-## Schema DSL
+## Derive schemas (`@derive(aortix.ToSchema)`)
 
 ```blood
-let create_task = aortix.Schema.object()
-    .prop("title", aortix.Schema.string().min_len(1u64).max_len(200u64).example("Ship v0.3"))
-    .optional("priority", aortix.Schema.integer().min_i64(1i64).max_i64(5i64))
-    .optional("email", aortix.Schema.string().format("email").nullable())
-    .optional("tags", aortix.Schema.array(aortix.Schema.string()).max_items(10u64))
-    .strict()
+/// Payload for creating a task.
+@derive(std.Json, aortix.ToSchema)
+@aortix.ToSchema(strict: true)
+pub struct CreateTask {
+    /// Short task title.
+    @aortix.ToSchema(min_len: 1, max_len: 200, example: "Ship v0.6")
+    pub title: str
+    @aortix.ToSchema(min: 1, max: 5)
+    pub priority: i64 = 1i64
+    @aortix.ToSchema(format: "email")
+    pub email: Option<str>
+    @aortix.ToSchema(max_items: 10)
+    pub tags: Vec<str> = []
+}
 ```
 
-| Builder | Constraints |
-|---|---|
-| `Schema.string()` | `.min_len`, `.max_len` (Unicode code points), `.format("email" \| "uri" \| "uuid")`, `.enum_values` |
-| `Schema.integer()` | `.min_i64`, `.max_i64` (exact 64-bit JSON int; rejects `-0` and overflow) |
-| `Schema.number()` | `.min_f64`, `.max_f64` (finite numbers only) |
-| `Schema.array(item)` | `.min_items`, `.max_items` |
-| `Schema.object()` | `.prop`, `.optional`, `.strict()` (reject unknown fields) |
-| `Schema.ref_name("Name")` | Resolves `.with_schema("Name", ...)` (including `.nullable()`) |
+- **Structs & unit enums:** `Option<T>` and fields with `= default` become optional automatically; `///` doc comments populate OpenAPI `description`; narrow integers (`u8`/`u16`/`u32`/`i8`/`i16`/`i32`) and numeric refined types (`type Port = u16 where 1 <= self && self <= 65535`) carry bounds automatically.
+- **Attributes (`@aortix.ToSchema(...)`):** Header supports `strict`, `rename_all`, `description`, `example`, `nullable`. Fields support `rename`, `min_len`, `max_len`, `min`, `max`, `min_f64`, `max_f64`, `min_items`, `max_items`, `format`, `values`, `example`, `description`, `nullable`, `optional`, `skip`.
+- **One-liner decode + validate:** `aortix.parse_json_validated<CreateTask>(ctx.body_str())` validates and decodes into `Result<CreateTask, Res>`.
 
 ## Attach `RouteDoc`
 
@@ -28,7 +31,7 @@ let create_task = aortix.Schema.object()
 let app = aortix.App.new()
     .with_openapi(aortix.OpenApiConfig { title: "Tasks API", version: "1.0.0", ..aortix.OpenApiConfig {} })
     .with_api_key_auth("apiKey", "X-Api-Key")
-    .with_schema("CreateTask", move create_task)
+    .with_model(aortix.model<CreateTask>())
     .post("/api/v1/tasks/:org") { ctx =>
         aortix.json_raw(ctx.body_str()).with_status(201u16)
     }
@@ -39,10 +42,25 @@ let app = aortix.App.new()
             .with_path_param("org", "Org slug", aortix.Schema.string().min_len(2u64))
             .with_query_param("mode", "Mode", false, aortix.Schema.string().enum_values(["fast", "safe"]))
             .with_header_param("X-Trace-Id", "Trace UUID", true, aortix.Schema.string().format("uuid"))
-            .with_body(aortix.Schema.ref_name("CreateTask"))
-            .with_response(201u16, "Created", aortix.Schema.ref_name("CreateTask"))
+            .with_body_ref<CreateTask>()
+            .with_response_ref<CreateTask>(201u16, "Created")
     )
 ```
+
+Typed `RouteDoc` helpers: `.with_body_of<T>()`, `.with_body_ref<T>()`, `.with_body_doc_only_of<T>()`, `.with_response_of<T>(status, desc)`, `.with_response_ref<T>(status, desc)`, `.with_path_of<T>()`, `.with_query_of<T>()`, `.with_header_of<T>()`, and `.with_cookie_of<T>()`.
+
+## Manual Schema DSL
+
+Need dynamic schemas at runtime? The explicit `Schema` builder API works side by side:
+
+| Builder | Constraints |
+|---|---|
+| `Schema.string()` | `.min_len`, `.max_len` (Unicode code points), `.format("email" \| "uri" \| "uuid")`, `.enum_values` |
+| `Schema.integer()` | `.min_i64`, `.max_i64` (exact 64-bit JSON int; rejects `-0` and overflow) |
+| `Schema.number()` | `.min_f64`, `.max_f64` (finite numbers only) |
+| `Schema.array(item)` | `.min_items`, `.max_items` |
+| `Schema.object()` | `.prop`, `.optional`, `.strict()` (reject unknown fields) |
+| `Schema.ref_name("Name")` | Resolves `.with_schema("Name", ...)` or `.with_model(aortix.model<T>())` |
 
 ## Built-in validation guards
 

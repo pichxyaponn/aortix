@@ -58,7 +58,7 @@ def read_meta() -> dict:
     bench_blood_raw = bench.get("meta", {}).get("versions", {}).get("blood", "")
     m_btc = re.search(r"0\.0\.\d+", bench_blood_raw)
     return {
-        "version": m_ver.group(1) if m_ver else "0.5.3",
+        "version": m_ver.group(1) if m_ver else "0.6.0",
         "toolchain": m_tc.group(1) if m_tc else "0.0.30",
         "bench_toolchain": m_btc.group(0) if m_btc else (m_tc.group(1) if m_tc else "0.0.30"),
         "bench": bench,
@@ -738,14 +738,14 @@ app.listen_with_hub("127.0.0.1:8080", hub)?"""
         </div>
 
         <div class="bento-card">
-          <span class="bento-badge">Contract-First</span>
-          <h3>Schema 422 + Scalar</h3>
-          <p>One <code>RouteDoc</code> validates all 5 request surfaces and serves AOT <code>/openapi.json</code> + <code>/docs</code>.</p>
+          <span class="bento-badge"><span class="pulse-dot"></span> Contract-First · v0.6.0</span>
+          <h3><code>@derive(aortix.ToSchema)</code> + Scalar</h3>
+          <p>Derive OpenAPI 3.1 schemas &amp; <code>422</code> validators directly from Blood types — zero duplicate builders, AOT <code>/openapi.json</code> + <code>/docs</code>.</p>
           <a class="bento-link" href="{base}/docs/validation-and-openapi/">Validation &amp; OpenAPI &rarr;</a>
         </div>
 
         <div class="bento-card bento-span-2">
-          <span class="bento-badge"><span class="pulse-dot"></span> Realtime &amp; Production · v0.5.2</span>
+          <span class="bento-badge">Realtime &amp; Production</span>
           <h3>WebSockets, SSE, Streaming &amp; Uploads</h3>
           <p>Zero-dep RFC 6455 WebSockets (<code>WsHub</code>), lock-safe <code>SseHub</code>, RFC 9112 pull streams, GCRA <code>429</code> rate limits, multipart uploads, and Range <code>206</code>.</p>
           <div class="chip-row">

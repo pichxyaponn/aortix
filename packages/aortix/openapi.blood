@@ -183,6 +183,55 @@ pub fn RouteDoc.with_body_doc_only(move d: RouteDoc, move schema: Schema) -> Rou
     d
 }
 
+pub fn RouteDoc.with_body_of<T: ToSchema>(move d: RouteDoc) -> RouteDoc {
+    d.with_body(T.schema())
+}
+
+pub fn RouteDoc.with_body_ref<T: ToSchema>(move d: RouteDoc) -> RouteDoc {
+    d.with_body(Schema.ref_name(T.schema_name()))
+}
+
+pub fn RouteDoc.with_body_doc_only_of<T: ToSchema>(move d: RouteDoc) -> RouteDoc {
+    d.with_body_doc_only(T.schema())
+}
+
+priv fn add_params_from_object_schema(move d: RouteDoc, location: str, s: Schema) -> RouteDoc {
+    if s.kind is .Object { props, .. } {
+        let i: u64 = 0u64
+        while i < props.len() {
+            let p = props[i]
+            let req = if location == "path" { true } else { p.required }
+            let param_schema = p.schema.clone()
+            param_schema.nullable = false
+            upsert_param_doc(mut d.params, ParamDoc {
+                name: p.name.clone()
+                location: location.clone()
+                description: p.schema.description.clone()
+                required: req
+                schema: move param_schema
+            })
+            i += 1u64
+        }
+    }
+    d
+}
+
+pub fn RouteDoc.with_path_of<T: ToSchema>(move d: RouteDoc) -> RouteDoc {
+    add_params_from_object_schema(move d, "path", T.schema())
+}
+
+pub fn RouteDoc.with_query_of<T: ToSchema>(move d: RouteDoc) -> RouteDoc {
+    add_params_from_object_schema(move d, "query", T.schema())
+}
+
+pub fn RouteDoc.with_header_of<T: ToSchema>(move d: RouteDoc) -> RouteDoc {
+    add_params_from_object_schema(move d, "header", T.schema())
+}
+
+pub fn RouteDoc.with_cookie_of<T: ToSchema>(move d: RouteDoc) -> RouteDoc {
+    add_params_from_object_schema(move d, "cookie", T.schema())
+}
+
 pub fn RouteDoc.with_multipart_body(move d: RouteDoc, move schema: Schema) -> RouteDoc {
     d.request_body = .Some(move schema)
     d.request_content_type = "multipart/form-data"
@@ -211,6 +260,14 @@ pub fn RouteDoc.with_response(move d: RouteDoc, status: u16, desc: str, move sch
         schema: .Some(move schema)
     })
     d
+}
+
+pub fn RouteDoc.with_response_of<T: ToSchema>(move d: RouteDoc, status: u16, desc: str) -> RouteDoc {
+    d.with_response(status, desc, T.schema())
+}
+
+pub fn RouteDoc.with_response_ref<T: ToSchema>(move d: RouteDoc, status: u16, desc: str) -> RouteDoc {
+    d.with_response(status, desc, Schema.ref_name(T.schema_name()))
 }
 
 pub fn RouteDoc.with_response_text(move d: RouteDoc, status: u16, desc: str) -> RouteDoc {
@@ -679,8 +736,11 @@ pub fn is_safe_scalar_url(url: str, allow_relative: bool) -> bool {
         }
         i += 1u64
     }
-    if url.starts_with("https://") || url.starts_with("http://") {
-        return b.len() > 8u64
+    if url.starts_with("https://") {
+        return b.len() > 8u64 && b[8u64] != 47u8
+    }
+    if url.starts_with("http://") {
+        return b.len() > 7u64 && b[7u64] != 47u8
     }
     if allow_relative && b[0u64] == 47u8 {
         // Reject protocol-relative URLs like //evil.com
@@ -735,11 +795,7 @@ priv fn escape_inline_script_json(s: str) -> str {
 
 pub fn build_scalar_html(cfg: OpenApiConfig) -> str {
     let safe_title = escape_html_attr(cfg.title)
-    let raw_spec = if cfg.spec_path.is_empty() || !is_safe_scalar_url(cfg.spec_path, true) {
-        "/openapi.json"
-    } else {
-        cfg.spec_path
-    }
+    let raw_spec = normalize_openapi_path(cfg.spec_path, "/openapi.json")
     let raw_cdn = if cfg.scalar_cdn_url.is_empty() || !is_safe_scalar_url(cfg.scalar_cdn_url, true) {
         DEFAULT_SCALAR_CDN
     } else {

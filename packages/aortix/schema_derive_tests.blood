@@ -1,0 +1,285 @@
+namespace aortix
+
+/// Task priority enum for derive testing.
+@derive(Copy, std.Json, aortix.ToSchema)
+@std.Json(rename_all: "snake_case")
+@aortix.ToSchema(rename_all: "snake_case")
+enum DeriveStatus {
+    Open
+    InProgress
+    @std.Json(rename: "closed")
+    @aortix.ToSchema(rename: "closed")
+    Done
+}
+
+@derive(std.Json, aortix.ToSchema)
+struct DeriveAuthor {
+    @aortix.ToSchema(min_len: 1, max_len: 80)
+    pub name: str
+    @aortix.ToSchema(format: "email")
+    pub email: Option<str>
+}
+
+/// Payload for creating a derived task.
+@derive(std.Json, aortix.ToSchema)
+@std.Json(rename_all: "camelCase", deny_unknown_fields: true)
+@aortix.ToSchema(strict: true, rename_all: "camelCase")
+struct DeriveTaskPayload {
+    /// Short task title.
+    @aortix.ToSchema(min_len: 1, max_len: 120, example: "Ship derive")
+    pub task_title: str
+    @aortix.ToSchema(min: 1, max: 5)
+    pub priority: i64 = 3i64
+    @aortix.ToSchema(min_f64: "0.0", max_f64: "100.0")
+    pub score: f64 = 50.0
+    @aortix.ToSchema(max_items: 3)
+    pub tags: Vec<str> = []
+    pub status: DeriveStatus = .Open
+    pub author: DeriveAuthor
+    @std.Json(rename: "external_id")
+    @aortix.ToSchema(rename: "external_id", format: "uuid")
+    pub ext_id: Option<str>
+    @aortix.ToSchema(skip: true)
+    pub internal_flag: bool = false
+    pub count_u8: u8 = 0u8
+}
+
+type DerivePort = u16 where 1 <= self && self <= 65535
+type DeriveSlug = str where self.len() >= 2 && self.len() <= 32
+
+@derive(std.Json, aortix.ToSchema)
+struct DeriveRefinedAndZero {
+    pub port: DerivePort
+    @aortix.ToSchema(min_len: 2, max_len: 32)
+    pub slug: DeriveSlug
+    @aortix.ToSchema(min: 0, max: 0)
+    pub exact_zero: i64
+    @aortix.ToSchema(values: "alpha, beta", optional: true)
+    pub tier: str = "alpha"
+}
+
+@derive(aortix.ToSchema)
+struct DeriveQueryFilter {
+    /// Filter by status.
+    @aortix.ToSchema(values: "open,done")
+    pub status: Option<str>
+    /// Page size limit.
+    @aortix.ToSchema(min: 1, max: 100)
+    pub limit: Option<i64>
+}
+
+@derive(std.Json, aortix.ToSchema)
+@aortix.ToSchema(strict: true)
+struct DeriveCreateItem {
+    @aortix.ToSchema(min_len: 1, max_len: 50)
+    pub title: str
+    @aortix.ToSchema(min: 1, max: 5)
+    pub priority: i64 = 1i64
+}
+
+@derive(std.Json, aortix.ToSchema)
+struct DeriveItemResp {
+    pub id: u64
+    pub title: str
+    pub priority: i64
+}
+
+test "derive(aortix.ToSchema): struct, unit enum, nested, optional, strict, and 422 validation" {
+    assert DeriveStatus.schema_name() == "DeriveStatus"
+    let st_json = DeriveStatus.schema().to_json()
+    assert st_json.contains(r#""type":"string""#)
+    assert st_json.contains(r#""enum":["open","in_progress","closed"]"#)
+    assert st_json.contains(r#""description":"Task priority enum for derive testing.""#)
+
+    assert DeriveTaskPayload.schema_name() == "DeriveTaskPayload"
+    let s = DeriveTaskPayload.schema()
+    let js = s.to_json()
+    assert js.contains(r#""additionalProperties":false"#)
+    assert js.contains(r#""description":"Payload for creating a derived task.""#)
+    assert js.contains(r#""taskTitle""#)
+    assert js.contains(r#""external_id""#)
+    assert !js.contains("internalFlag")
+    assert !js.contains("internal_flag")
+    assert js.contains(r#""required":["taskTitle","author"]"#)
+    assert js.contains(r#""minLength":1"#)
+    assert js.contains(r#""maxLength":120"#)
+    assert js.contains(r#""minimum":1"#)
+    assert js.contains(r#""maximum":5"#)
+    assert js.contains(r#""maxItems":3"#)
+    assert js.contains(r#""format":"uuid""#)
+    assert js.contains(r#""format":"email""#)
+
+    let ok_issues = s.validate_json(r#"{"taskTitle":"Hi","author":{"name":"Alice"}}"#)
+    assert ok_issues.is_empty()
+
+    let ok_full = s.validate_json(
+        r#"{"taskTitle":"Hi","priority":5,"score":99.5,"tags":["a","b"],"status":"in_progress","author":{"name":"Alice","email":"a@example.com"},"external_id":null,"countU8":255}"#
+    )
+    assert ok_full.is_empty()
+
+    let bad_issues = s.validate_json(
+        r#"{"taskTitle":"","priority":9,"score":150.0,"tags":["a","b","c","d"],"status":"bogus","author":{"name":"Alice","email":"not-email"},"external_id":"bad-uuid","countU8":256,"extra":1}"#
+    )
+    assert bad_issues.len() >= 7u64
+}
+
+test "derive(aortix.ToSchema): refined types, exact zero bounds, values, and App/RouteDoc integration" {
+    let rs = DeriveRefinedAndZero.schema()
+    assert rs.validate_json(r#"{"port":8080,"slug":"ab","exact_zero":0,"tier":"beta"}"#).is_empty()
+    assert !rs.validate_json(r#"{"port":0,"slug":"a","exact_zero":1,"tier":"gamma"}"#).is_empty()
+    assert rs.validate_json(r#"{"port":0,"slug":"a","exact_zero":1,"tier":"gamma"}"#).len() == 4u64
+
+    // parse_json_validated<T> one-liner
+    let parsed_ok = parse_json_validated<DeriveCreateItem>(r#"{"title":"Ship","priority":2}"#)
+    assert parsed_ok.is_ok()
+    let parsed_bad = parse_json_validated<DeriveCreateItem>(r#"{"title":"","priority":9,"extra":1}"#)
+    assert parsed_bad.is_err()
+
+    // App.with_model(model<T>()) + RouteDoc.with_body_ref<T> + with_response_ref<T> + with_query_of<T>
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, HostHandler.None, AccessLogger.None } {
+        let app = App.new()
+            .with_openapi(OpenApiConfig { title: "Derive API", version: "0.6.0", ..OpenApiConfig {} })
+            .with_model(model<DeriveCreateItem>())
+            .with_model(model<DeriveItemResp>())
+            .get("/items") { ctx =>
+                text(ctx.query_or("status", "all"))
+            }
+            .doc(
+                RouteDoc.new("List items")
+                    .with_query_of<DeriveQueryFilter>()
+                    .with_response_of<Vec<DeriveItemResp>>(200u16, "Item list")
+            )
+            .post("/items") { ctx =>
+                match parse_json<DeriveCreateItem>(ctx.body_str()) {
+                    .Ok(item) => json(DeriveItemResp { id: 1u64, title: item.title, priority: item.priority }).with_status(201u16)
+                    .Err(_) => bad_request("invalid json")
+                }
+            }
+            .doc(
+                RouteDoc.new("Create item")
+                    .with_body_ref<DeriveCreateItem>()
+                    .with_response_ref<DeriveItemResp>(201u16, "Created")
+            )
+
+        let spec = app.test_get("/openapi.json")
+        assert spec.status == 200u16
+        assert spec.body.contains(r#""DeriveCreateItem""#)
+        assert spec.body.contains(r#""DeriveItemResp""#)
+        assert spec.body.contains(r##""$ref":"#/components/schemas/DeriveCreateItem""##)
+        assert spec.body.contains(r##""$ref":"#/components/schemas/DeriveItemResp""##)
+        assert spec.body.contains(r#""name":"status""#)
+        assert spec.body.contains(r#""name":"limit""#)
+
+        let r_ok = app.test_post("/items", r#"{"title":"Buy milk","priority":3}"#)
+        assert r_ok.status == 201u16 && r_ok.body == r#"{"id":1,"title":"Buy milk","priority":3}"#
+
+        let r_422 = app.test_post("/items", r#"{"title":"","priority":9,"unknown":true}"#)
+        assert r_422.status == 422u16 && r_422.body.contains("validation_failed")
+
+        let q_ok = app.test_get("/items?status=open&limit=25")
+        assert q_ok.status == 200u16 && q_ok.body == "open"
+
+        let q_bad = app.test_get("/items?status=bogus&limit=500")
+        assert q_bad.status == 422u16 && q_bad.body.contains("validation_failed")
+    }
+}
+
+@derive(std.Json, ToSchema)
+@aortix.ToSchema(name: "CustomNamedItem", rename_all: "camelCase")
+struct DeriveNamedCustom {
+    pub ___: str
+    pub item_count: u8
+}
+
+@derive(Copy, std.Json, ToSchema)
+struct DeriveIntPair {
+    pub a: i64
+    pub b: u64
+}
+
+test "v0.6 interrogate derive & schema regressions (#5, #6, #16, #17, #22)" {
+    // #5 & #6: custom schema name, all-underscore field preservation, Vec<T>.schema_name()
+    assert DeriveNamedCustom.schema_name() == "CustomNamedItem"
+    assert Vec<DeriveItemResp>.schema_name() == "DeriveItemRespList"
+    let custom_js = DeriveNamedCustom.schema().to_json()
+    assert custom_js.contains(r#""___":{"type":"string"}"#)
+    assert custom_js.contains(r#""itemCount":{"type":"integer","minimum":0,"maximum":255}"#)
+
+    // #6: RouteDoc.with_query_of strips nullable from OpenAPI param schema
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, HostHandler.None, AccessLogger.None } {
+        let app = App.new()
+            .with_openapi(OpenApiConfig { ..OpenApiConfig {} })
+            .get("/q") { ctx => text(ctx.query_or("limit", "none")) }
+            .doc(RouteDoc.new("q").with_query_of<DeriveQueryFilter>())
+        let spec = app.test_get("/openapi.json")
+        assert !spec.body.contains(r#""type":["integer","null"]"#)
+        assert app.test_get("/q?limit=null").status == 422u16
+    }
+
+    // #16: Schema.integer rejects -0 and i64 overflow; parse_json_validated returns 422 on float/overflow
+    assert !Schema.integer().validate_json("-0").is_empty()
+    assert !Schema.integer().validate_json("999999999999999999999999999").is_empty()
+    assert !Schema.integer().validate_json("-999999999999999999999999999").is_empty()
+    assert !DeriveIntPair.schema().validate_json(r#"{"a":9223372036854775808,"b":1}"#).is_empty()
+    match parse_json_validated<DeriveIntPair>(r#"{"a":9223372036854775808,"b":1}"#) {
+        .Err(res) => assert res.status == 422u16
+        .Ok(_) => assert false
+    }
+    match parse_json_validated<DeriveIntPair>(r#"{"a":1.0,"b":1e2}"#) {
+        .Err(res) => assert res.status == 422u16
+        .Ok(_) => assert false
+    }
+
+    // #17: param validation caps issues and early-exits on max_items
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, HostHandler.None, AccessLogger.None } {
+        let app = App.new()
+            .get("/tags") { _ => text("ok") }
+            .doc(
+                RouteDoc.new("tags")
+                    .with_header_param("X-Tags", "tags", true, Schema.array(Schema.integer()).max_items(5u64)),
+            )
+        let commas = ""
+        for _ in 0..5000 {
+            commas.push(",")
+        }
+        let resp = app.handle_raw("GET /tags HTTP/1.1\r\nHost: localhost\r\nX-Tags: $commas\r\n\r\n")
+        assert resp.status == 422u16
+        assert resp.body.len() < 1024u64
+        let parsed = std.json.Value.parse(resp.body)?
+        let issues_count = match parsed.get_view("issues") {
+            .Some(v) => v.len()
+            .None => 0u64
+        }
+        assert issues_count == 1u64
+    }
+
+    // #22: NaN/Inf bounds ignored, Scalar URL normalization & host checks, strict URI IPv6/%XX
+    let nan = 0.0 / 0.0
+    let inf = 1.0 / 0.0
+    let s_inf = Schema.number().min_f64(inf).max_f64(nan).example("NaN")
+    let j_inf = s_inf.to_json()
+    assert !j_inf.contains(r#""minimum":null"#)
+    assert !j_inf.contains(r#""maximum":null"#)
+    assert !j_inf.contains(r#""examples":[null]"#)
+
+    assert !is_safe_scalar_url("https:///", true)
+    assert is_safe_scalar_url("http://a", true)
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, HostHandler.None, AccessLogger.None } {
+        let app = App.new()
+            .with_openapi(OpenApiConfig {
+                spec_path: "https://evil.example/spec.json"
+                ..OpenApiConfig {}
+            })
+            .get("/ping") { _ => text("pong") }
+        let docs_resp = app.test_get("/docs")
+        assert docs_resp.status == 200u16
+        assert !docs_resp.body.contains("https://evil.example/spec.json")
+        assert docs_resp.body.contains("/openapi.json")
+    }
+
+    let uri_s = Schema.string().format("uri")
+    assert !uri_s.validate_json("\"http://[not-ipv6!!!\"").is_empty()
+    assert !uri_s.validate_json("\"https://example.com/%ZZ\"").is_empty()
+    assert !uri_s.validate_json("\"https://example.com/%\"").is_empty()
+    assert uri_s.validate_json("\"http://[::1]:8080/ok%20path\"").is_empty()
+}

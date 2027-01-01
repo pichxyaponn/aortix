@@ -194,6 +194,9 @@ pub fn Schema.max_i64(move s: Schema, n: i64) -> Schema {
 }
 
 pub fn Schema.min_f64(move s: Schema, n: f64) -> Schema {
+    if !n.is_finite() {
+        return s
+    }
     match s.kind {
         .Number { min: _, max } => {
             s.kind = .Number { min: .Some(n), max: max }
@@ -204,6 +207,9 @@ pub fn Schema.min_f64(move s: Schema, n: f64) -> Schema {
 }
 
 pub fn Schema.max_f64(move s: Schema, n: f64) -> Schema {
+    if !n.is_finite() {
+        return s
+    }
     match s.kind {
         .Number { min, max: _ } => {
             s.kind = .Number { min: min, max: .Some(n) }
@@ -414,6 +420,12 @@ priv fn is_valid_uri(s: str) -> bool {
         if !is_uri_char(c) {
             return false
         }
+        if c == 37u8 {
+            // RFC 3986 §2.1: pct-encoded = "%" HEXDIG HEXDIG
+            if i + 2u64 >= len || !is_hex_byte(b[i + 1u64]) || !is_hex_byte(b[i + 2u64]) {
+                return false
+            }
+        }
         if c == 58u8 && colon == len {
             colon = i
         }
@@ -453,9 +465,38 @@ priv fn is_valid_uri(s: str) -> bool {
         if host_end == host_start {
             return false
         }
-        // Reject leading ':' or '.' or '?' in host; require at least one alnum or '[' (IPv6)
         let hc0 = b[host_start]
-        if !(is_ascii_alnum(hc0) || hc0 == 91u8) {
+        if hc0 == 91u8 {
+            // RFC 3986 IP-literal: "[" IPv6address "]" [":" port]
+            let close_br: u64 = host_end
+            let bi = host_start + 1u64
+            while bi < host_end {
+                let ch = b[bi]
+                if ch == 93u8 {
+                    close_br = bi
+                    break
+                }
+                if !(is_hex_byte(ch) || ch == 58u8 || ch == 46u8) {
+                    return false
+                }
+                bi += 1u64
+            }
+            if close_br == host_end || close_br <= host_start + 1u64 {
+                return false
+            }
+            if close_br + 1u64 < host_end {
+                if b[close_br + 1u64] != 58u8 || close_br + 2u64 >= host_end {
+                    return false
+                }
+                let pi = close_br + 2u64
+                while pi < host_end {
+                    if b[pi] < 48u8 || b[pi] > 57u8 { return false }
+                    pi += 1u64
+                }
+            }
+            return true
+        }
+        if !is_ascii_alnum(hc0) {
             return false
         }
         return true
@@ -581,6 +622,9 @@ priv fn parse_json_number_as_int(text: str) -> ParsedJsonInt {
         first_nz += 1u64
     }
     if first_nz == digits.len() {
+        if negative {
+            return .NotInteger
+        }
         return .Signed { v: 0i64 }
     }
     let last_nz = digits.len() - 1u64
@@ -836,10 +880,14 @@ priv fn validate_parsed_int_bounds(
             if negative {
                 if min is .Some(lo) {
                     issues.push(ValidationIssue { path: path.clone(), message: "must be >= $lo" })
+                } else {
+                    issues.push(ValidationIssue { path: path.clone(), message: "integer out of 64-bit range" })
                 }
             } else {
                 if max is .Some(hi) {
                     issues.push(ValidationIssue { path: path.clone(), message: "must be <= $hi" })
+                } else {
+                    issues.push(ValidationIssue { path: path.clone(), message: "integer out of 64-bit range" })
                 }
             }
         }
@@ -1133,14 +1181,25 @@ priv fn validate_param_values_rec(
             if max_items is .Some(hi) {
                 if n > hi {
                     issues.push(ValidationIssue { path: path.clone(), message: "array must have at most $hi items" })
+                    return
                 }
             }
             if !item.is_empty() {
                 let item_schema = item[0u64]
                 let ei: u64 = 0u64
-                while ei < n {
+                while ei < n && issues.len() <= MAX_VALIDATION_ISSUES {
                     validate_param_rec(item_schema, elems[ei], "${path}[$ei]", components, depth + 1u64, mut issues)
                     ei += 1u64
+                }
+                if issues.len() > MAX_VALIDATION_ISSUES {
+                    while issues.len() > MAX_VALIDATION_ISSUES {
+                        let p = try issues.pop()
+                        let _ = p.is_ok()
+                    }
+                    issues.push(ValidationIssue {
+                        path: ""
+                        message: "too many validation issues; only the first $MAX_VALIDATION_ISSUES are listed"
+                    })
                 }
             }
         }
@@ -1397,10 +1456,31 @@ pub fn parse_validated_json<T: std.Json>(body: str, schema: Schema) -> Result<T,
     if !issues.is_empty() {
         return .Err(validation_error_res(move issues))
     }
-    match try std.json.decode<T>(body) {
-        .Ok(v) => .Ok(move v)
-        .Err(_) => .Err(bad_request("invalid JSON payload"))
+    try {
+        .Ok(std.json.decode<T>(body)?)
+    } catch {
+        std.json.Bad { field, expected, .. } => {
+            let p = field ?? ""
+            let dec_issues: Vec<ValidationIssue> = [ValidationIssue { path: p, message: "expected $expected" }]
+            .Err(validation_error_res(move dec_issues))
+        }
     }
+}
+
+pub fn parse_json_validated<T: std.Json + ToSchema>(body: str) -> Result<T, Res> {
+    parse_validated_json<T>(body, ToSchema.schema<T>())
+}
+
+pub fn model<T: ToSchema>() -> NamedSchema {
+    NamedSchema { name: T.schema_name(), schema: T.schema() }
+}
+
+pub fn schema_of<T: ToSchema>() -> Schema {
+    T.schema()
+}
+
+pub fn schema_ref<T: ToSchema>() -> Schema {
+    Schema.ref_name(T.schema_name())
 }
 
 priv fn write_type_field(mut w: std.json.Writer, base: str, nullable: bool) {
@@ -1430,8 +1510,10 @@ priv fn write_typed_examples(mut o: std.json.Writer, kind_tag: str, ex: str) {
         }
     } else if kind_tag == "number" {
         if (try std.num.parse_f64(ex)).ok() is .Some(fv) {
-            o.field_array("examples") { mut a =>
-                a.f64(fv)
+            if fv.is_finite() {
+                o.field_array("examples") { mut a =>
+                    a.f64(fv)
+                }
             }
         }
     } else if kind_tag == "boolean" {
@@ -1531,10 +1613,14 @@ pub fn Schema.write_json(s: Schema, mut w: std.json.Writer) {
             .Number { min, max } => {
                 write_type_field(mut o, "number", s.nullable)
                 if min is .Some(lo) {
-                    o.field_f64("minimum", lo)
+                    if lo.is_finite() {
+                        o.field_f64("minimum", lo)
+                    }
                 }
                 if max is .Some(hi) {
-                    o.field_f64("maximum", hi)
+                    if hi.is_finite() {
+                        o.field_f64("maximum", hi)
+                    }
                 }
                 if !s.description.is_empty() {
                     o.field_str("description", s.description)

@@ -377,14 +377,22 @@ pub fn Ctx.set_local<S>(mut c: Ctx<S>, key: str, value: str) {
 }
 
 pub fn Ctx.bearer_token<S>(c: Ctx<S>) -> Option<str> {
-    let .Some(h) = c.header("authorization") else {
+    let hdrs = c.headers_all_opt("authorization")
+    if hdrs.len() != 1u64 {
+        return .None
+    }
+    let .Some(h) = hdrs[0u64] else {
         return .None
     }
     parse_bearer_token(h)
 }
 
 pub fn Ctx.basic_auth<S>(c: Ctx<S>) -> Option<BasicCreds> {
-    let .Some(h) = c.header("authorization") else {
+    let hdrs = c.headers_all_opt("authorization")
+    if hdrs.len() != 1u64 {
+        return .None
+    }
+    let .Some(h) = hdrs[0u64] else {
         return .None
     }
     parse_basic_auth(h)
@@ -548,14 +556,22 @@ pub fn HostCtx.local(c: HostCtx, key: str) -> Option<str> {
 }
 
 pub fn HostCtx.bearer_token(c: HostCtx) -> Option<str> {
-    let .Some(h) = c.header("authorization") else {
+    let hdrs = c.headers_all_opt("authorization")
+    if hdrs.len() != 1u64 {
+        return .None
+    }
+    let .Some(h) = hdrs[0u64] else {
         return .None
     }
     parse_bearer_token(h)
 }
 
 pub fn HostCtx.basic_auth(c: HostCtx) -> Option<BasicCreds> {
-    let .Some(h) = c.header("authorization") else {
+    let hdrs = c.headers_all_opt("authorization")
+    if hdrs.len() != 1u64 {
+        return .None
+    }
+    let .Some(h) = hdrs[0u64] else {
         return .None
     }
     parse_basic_auth(h)

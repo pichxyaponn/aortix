@@ -92,7 +92,7 @@ priv fn is_safe_cookie_value(s: str) -> bool {
     true
 }
 
-priv fn is_safe_cookie_attr(s: str, allow_space: bool) -> bool {
+priv fn is_safe_cookie_path(s: str) -> bool {
     let b: [u8] = s
     if b.is_empty() {
         return false
@@ -100,15 +100,56 @@ priv fn is_safe_cookie_attr(s: str, allow_space: bool) -> bool {
     let i: u64 = 0u64
     while i < b.len() {
         let ch = b[i]
-        if ch < 32u8 || ch == 127u8 || ch == 59u8 {
-            return false
-        }
-        if !allow_space && ch == 32u8 {
+        if ch < 32u8 || ch >= 127u8 || ch == 59u8 {
             return false
         }
         i += 1u64
     }
     true
+}
+
+priv fn is_dns_label_char(ch: u8) -> bool {
+    (ch >= 48u8 && ch <= 57u8)
+        || (ch >= 65u8 && ch <= 90u8)
+        || (ch >= 97u8 && ch <= 122u8)
+        || ch == 45u8
+}
+
+priv fn is_safe_cookie_domain(s: str) -> bool {
+    let b: [u8] = s
+    if b.is_empty() || b.len() > 255u64 {
+        return false
+    }
+    let i: u64 = if b[0u64] == 46u8 { 1u64 } else { 0u64 }
+    if i >= b.len() {
+        return false
+    }
+    let labels: u64 = 0u64
+    while i < b.len() {
+        let lbl_start = i
+        while i < b.len() && b[i] != 46u8 {
+            if !is_dns_label_char(b[i]) {
+                return false
+            }
+            i += 1u64
+        }
+        let lbl_len = i - lbl_start
+        if lbl_len == 0u64 || lbl_len > 63u64 {
+            return false
+        }
+        if b[lbl_start] == 45u8 || b[i - 1u64] == 45u8 {
+            return false
+        }
+        labels += 1u64
+        if i < b.len() {
+            // Trailing dot with empty label is invalid.
+            if i + 1u64 == b.len() {
+                return false
+            }
+            i += 1u64
+        }
+    }
+    labels > 0u64
 }
 
 priv fn starts_with_ascii_ci(s: str, prefix_lower: str) -> bool {
@@ -162,14 +203,14 @@ pub fn Cookie.format(c: Cookie) -> Option<str> {
     out.push_str(c.value)
 
     if c.path_val is .Some(p) {
-        if !is_safe_cookie_attr(p, true) {
+        if !is_safe_cookie_path(p) {
             return .None
         }
         out.push_str("; Path=")
         out.push_str(p)
     }
     if c.domain_val is .Some(d) {
-        if !is_safe_cookie_attr(d, false) {
+        if !is_safe_cookie_domain(d) {
             return .None
         }
         out.push_str("; Domain=")
@@ -456,6 +497,16 @@ pub fn is_valid_ip_literal(s: str) -> bool {
     is_valid_ipv4(b) || is_valid_ipv6(b)
 }
 
+priv fn lowercase_ascii_slice(b: [u8]) -> Option<str> {
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i: u64 = 0u64
+    while i < b.len() {
+        out.push_byte(ascii_lower_byte(b[i]))
+        i += 1u64
+    }
+    (try out.to_str()).ok()
+}
+
 priv fn normalize_ip_slice(slice_raw: [u8]) -> Option<str> {
     let (s, e) = trim_ows_span(slice_raw, 0u64, slice_raw.len())
     if s >= e {
@@ -465,12 +516,15 @@ priv fn normalize_ip_slice(slice_raw: [u8]) -> Option<str> {
     if slice[0u64] == 91u8 && slice[slice.len() - 1u64] == 93u8 && slice.len() >= 4u64 {
         let inner = slice[1u64..slice.len() - 1u64]
         if is_valid_ipv6(inner) {
-            return (try std.text.from_utf8_slice(inner)).ok()
+            return lowercase_ascii_slice(inner)
         }
         return .None
     }
-    if is_valid_ipv4(slice) || is_valid_ipv6(slice) {
+    if is_valid_ipv4(slice) {
         return (try std.text.from_utf8_slice(slice)).ok()
+    }
+    if is_valid_ipv6(slice) {
+        return lowercase_ascii_slice(slice)
     }
     .None
 }

@@ -181,7 +181,14 @@ priv fn decide_accepts_gzip(gzip_q: i16, identity_q: i16, star_q: i16) -> bool {
     if eff_gzip <= 0i16 {
         return false
     }
-    if identity_q >= 0i16 && eff_gzip < identity_q {
+    let eff_identity: i16 = if identity_q >= 0i16 {
+        identity_q
+    } else if star_q >= 0i16 {
+        star_q
+    } else {
+        -1i16
+    }
+    if eff_identity >= 0i16 && eff_gzip < eff_identity {
         return false
     }
     true
@@ -573,7 +580,12 @@ pub fn apply_gzip_compression_resolved(
             return
         }
         ensure_vary_token(mut res, "Accept-Encoding", "accept-encoding")
-        if client_accepts_gzip && (!file_304.is_file_304 || file_304.body_len >= cfg.min_bytes) {
+        let should_weaken = if file_304.is_file_304 {
+            file_304.would_gzip && file_304.body_len >= cfg.min_bytes
+        } else {
+            true
+        }
+        if client_accepts_gzip && should_weaken {
             weaken_etag_if_strong(mut res)
         }
         return

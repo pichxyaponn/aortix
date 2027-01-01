@@ -67,6 +67,21 @@ EOF
 cat > "$TMP_DIR/consumer/main.blood" <<'EOF'
 namespace aortix_consumer_smoke
 
+@derive(std.Json, aortix.ToSchema)
+@aortix.ToSchema(strict: true)
+struct DerivedOrderReq {
+    @aortix.ToSchema(min_len: 1, max_len: 64)
+    pub sku: str
+    @aortix.ToSchema(min: 1, max: 99)
+    pub qty: u16 = 1u16
+}
+
+@derive(std.Json, aortix.ToSchema)
+struct DerivedOrderResp {
+    pub sku: str
+    pub qty: u16
+}
+
 @derive(std.Json)
 struct PingResp {
     pub ok: bool
@@ -124,7 +139,20 @@ test "external aortix package consumer smoke (v0.1 + v0.2 + v0.3 + v0.4 + v0.5 p
             .with_security_headers()
             .with_default_header("X-Consumer", "ok")
             .with_request_id(aortix.RequestIdConfig {})
-            .with_openapi(aortix.OpenApiConfig { title: "Consumer API", version: "0.4.2", ..aortix.OpenApiConfig {} })
+            .with_openapi(aortix.OpenApiConfig { title: "Consumer API", version: "0.6.0", ..aortix.OpenApiConfig {} })
+            .with_model(aortix.model<DerivedOrderReq>())
+            .with_model(aortix.model<DerivedOrderResp>())
+            .post("/v6/orders") { ctx =>
+                match aortix.parse_json_validated<DerivedOrderReq>(ctx.body_str()) {
+                    .Ok(ord) => aortix.json(DerivedOrderResp { sku: ord.sku, qty: ord.qty }).with_status(201u16)
+                    .Err(res) => res
+                }
+            }
+            .doc(
+                aortix.RouteDoc.new("Create order")
+                    .with_body_ref<DerivedOrderReq>()
+                    .with_response_ref<DerivedOrderResp>(201u16, "Order created")
+            )
             .post("/ping") { ctx =>
                 aortix.json(PingResp { ok: true, size: ctx.body_len() })
             }
@@ -246,6 +274,13 @@ test "external aortix package consumer smoke (v0.1 + v0.2 + v0.3 + v0.4 + v0.5 p
         } else {
             assert false
         }
+
+        let r_v6_ok = app.test_post("/v6/orders", r#"{"sku":"A-1","qty":3}"#)
+        assert r_v6_ok.status == 201u16 && r_v6_ok.body == r#"{"sku":"A-1","qty":3}"#
+        let r_v6_bad = app.test_post("/v6/orders", r#"{"sku":"","qty":500,"extra":1}"#)
+        assert r_v6_bad.status == 422u16 && r_v6_bad.body.contains("validation_failed")
+        let r_v6_spec = app.test_get("/openapi.json")
+        assert r_v6_spec.status == 200u16 && r_v6_spec.body.contains(r#""DerivedOrderReq""#)
 
         let r_err = app.test_get("/err")
         assert r_err.status == 418u16 && r_err.body == r#"{"status":418,"msg":"teapot"}"#

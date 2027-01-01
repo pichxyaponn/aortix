@@ -6,7 +6,7 @@ Project instructions for coding agents working in this repository (`aortix`).
 
 - **Language:** Blood `0.0.30` (`workspace.blood` pins `toolchain: "0.0.30"`, zero external dependencies).
 - **Packages:**
-  - `packages/aortix` — pure library package (`aortix` v0.5.3, **no `entry`**, explicit `caps`). Never put a `fn main()` that provides host layers (`std.sys.Host` / `std.tasks.PoolTasks`) inside `packages/aortix`, or `blood pkg add` consumers will be refused by the compiler.
+  - `packages/aortix` — pure library package (`aortix` v0.6.0, **no `entry`**, explicit `caps`). Never put a `fn main()` that provides host layers (`std.sys.Host` / `std.tasks.PoolTasks`) inside `packages/aortix`, or `blood pkg add` consumers will be refused by the compiler.
   - `examples/cli` — demo & benchmark binary (`aortix_cli`, `entry: "aortix_cli.main"`) depending on `aortix`.
 - **Language reference:** Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics. Do not guess Blood syntax or stdlib APIs.
 - **Auto-sync:** `blood check` and `blood test` auto-sync disk files into the Blood store.
@@ -21,7 +21,7 @@ BLOOD_CPU=native blood build aortix_cli.main --opt 3 --lto thin -o aortix
 ./aortix --self-check
 ```
 
-- `blood test` must pass 100% (currently 47/47 tests across `aortix` and all examples).
+- `blood test` must pass 100% (currently 51/51 tests across `aortix` and all examples).
 - `blood lint` must report `0 lint findings`.
 - `./scripts/check_hotpath_spills.sh` must report `spills=0` on arm64 (`<=32` on x86_64) for `aortix.App.dispatch_slow`.
 - For any change under `packages/aortix/` or `examples/cli/`, also run the live TCP compliance suite:
@@ -74,7 +74,7 @@ Respect these verified compiler/runtime laws to avoid dead ends:
 - **v0.4 Production API & Uploads (`auth.blood`, `ratelimit.blood`, `multipart.blood`, `response.blood`):**
   - `Cookie.format` enforces RFC 6265bis case-insensitive `__Host-` (`Secure`, `Path=/`, no `Domain`) and `__Secure-` (`Secure`) prefixes plus `SameSite=None`/`Partitioned` requiring `Secure`.
   - `extract_client_ip_from_header_bytes` parses raw `X-Forwarded-For` header bytes from right to left so `obs-text` (`0x80..0xFF`) in attacker-supplied left entries never drops a proxy-appended IP; `trusted_hops == 0` never trusts `X-Forwarded-For`.
-  - `RateLimitTable` runs epoch-relative overflow-safe integer-ns GCRA with HashDoS-immune sorted lookup and expired-first/LRU bounded eviction; `serve`/`serve_with_hub` automatically provides `SharedRateLimitStore` across all workers while `dispatch_slow` stays on 3 `needs` (`spills=0` on arm64) by routing `has_global_slow` directly to `dispatch_cold`.
+  - `RateLimitTable` runs epoch-relative overflow-safe integer-ns GCRA with HashDoS-immune sorted lookup and fail-closed expired-only eviction (active buckets are never evicted by key floods); `serve`/`serve_with_hub` automatically provides `SharedRateLimitStore` across all workers while `dispatch_slow` stays on 3 `needs` (`spills=0` on arm64) by routing `has_global_slow` directly to `dispatch_cold`.
   - `Ctx.multipart`/`HostCtx.multipart` rejects duplicate `Content-Type` headers, duplicate `boundary`/part headers, unquoted boundary spaces, and desynchronized `\\"` quoted pairs, enforces `max_parts`/`max_header_bytes`/`max_field_bytes`/`max_file_bytes`/`max_preamble_bytes`, and provides `sanitize_upload_filename` stripping both `/` and `\`.
   - Static file serving opens once with `std.sys.OpenHow.ReadNonBlockNoFollow` + `Fs.stat_fd` + `Fs.read_at`, evaluates `If-None-Match` and single-range `Range: bytes=...` (`206`/`416`) only on `res.status == 200`, enforces strong-only `If-Range`, falls back to `200` on multi-range / multiple `Range` or `If-Range` lines, returns `416` on inverted ranges, and skips gzip on `206`.
 - **v0.5 Native RFC 6455 WebSockets (`ws.blood`, `server.blood`):**
@@ -97,7 +97,8 @@ Respect these verified compiler/runtime laws to avoid dead ends:
 | `packages/aortix/response.blood` | `Res`, `BodyKind` (incl. `Chunked`/`Stream`/`Sse`), `HttpError`, MIME table, `is_safe_file_path`, `resolve_file_body`, buffered & streaming wire encoders |
 | `packages/aortix/context.blood` | `Ctx<S>`, reusable `CtxScratch` (+ lazy `CompressScratch` & deferred SSE/publish fields), `HostCtx`, `HostHandler`, decoded params/query, cookies, `parse_json` |
 | `packages/aortix/pipeline.blood` | `CompressionConfig`, RFC 9110 `Accept-Encoding`, AOT + dynamic `gzip` (skipping streaming/`text/event-stream`), `Vary` merge, `ETag` weakening, default/security headers |
-| `packages/aortix/schema.blood` | JSON Schema Draft 2020-12 DSL, runtime `422` validator (`path`/`query`/`header`/`cookie`/`body`), Unicode code points, dup-key guard, formats |
+| `packages/aortix/schema.blood` | JSON Schema Draft 2020-12 DSL, runtime `422` validator (`path`/`query`/`header`/`cookie`/`body`), Unicode code points, dup-key guard, formats, `parse_json_validated` |
+| `packages/aortix/schema_derive.blood` | Compile-time `@derive(aortix.ToSchema)` macro (`std.meta.DerivePlan`), `SchemaAttrs`, primitive/container/refined-type & unit-enum impls |
 | `packages/aortix/openapi.blood` | OpenAPI 3.1.0 spec builder, `RouteDoc` helpers (incl. `.with_response_sse`), and hardened Scalar API Reference HTML generator |
 | `packages/aortix/app.blood` | Two-phase `App<S>`, `AppConfig`, `CorsConfig`, `RouteValidator`, plugins, static dir, AOT OpenAPI/Scalar/gzip, `.on_error`, fast & streaming dispatch paths |
 | `packages/aortix/test_client.blood` | In-memory `TestResponse`, `handle_raw`/`test_*`/`*_with_hub` helpers, `decoded_chunked_body`, and core unit/budget tests |

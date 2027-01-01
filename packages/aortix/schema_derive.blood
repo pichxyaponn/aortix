@@ -1,0 +1,1143 @@
+namespace aortix
+
+/// Attributes accepted by `@aortix.ToSchema(...)` on structs, unit enums, fields, and variants.
+///
+/// Header-level (struct / unit enum):
+/// - `name: "..."` — explicit OpenAPI component schema name (overrides default derived name).
+/// - `strict: true` — set `additionalProperties: false` on object schemas.
+/// - `rename_all: "camelCase" | "snake_case" | "kebab-case" | "lowercase" | "UPPERCASE" | "PascalCase" | "SCREAMING_SNAKE_CASE"`
+///   (mirror on `@std.Json(rename_all: ...)` when also deriving `std.Json`).
+/// - `description: "..."` — overrides the type's `///` doc comment.
+/// - `example: "..."` — sets the OpenAPI example.
+/// - `nullable: true` — marks the schema nullable.
+///
+/// Field-level (struct fields):
+/// - `rename: "..."` — explicit wire key name (overrides `rename_all`; mirror on `@std.Json(rename: ...)`).
+/// - `min_len` / `max_len` — string code-point length bounds (`>= 0`, `str` fields only).
+/// - `min` / `max` — integer value bounds (`i64`, integer fields only; cannot widen narrow integer types).
+/// - `min_f64` / `max_f64` — floating-point value bounds parsed as finite `f64` strings (`f32`/`f64` only).
+/// - `min_items` / `max_items` — array item count bounds (`>= 0`, `Vec<T>` fields only).
+/// - `format: "email" | "uri" | "uuid" | ...` — string format constraint (`str` fields only).
+/// - `values: "a,b,c"` — comma-separated allowed string enum values (`str` fields only).
+/// - `example: "..."` / `description: "..."` — OpenAPI metadata (`description` overrides `///`).
+/// - `nullable: true` / `optional: true` / `skip: true` (`skip` requires `Option<T>` or a field default).
+pub struct SchemaAttrs {
+    pub name: str = ""
+    pub strict: bool = false
+    pub rename: str = ""
+    pub rename_all: str = ""
+    pub min_len: i64 = -1i64
+    pub max_len: i64 = -1i64
+    pub min: i64 = 0i64
+    pub max: i64 = 0i64
+    pub min_f64: str = ""
+    pub max_f64: str = ""
+    pub min_items: i64 = -1i64
+    pub max_items: i64 = -1i64
+    pub format: str = ""
+    pub example: str = ""
+    pub description: str = ""
+    pub nullable: bool = false
+    pub optional: bool = false
+    pub values: str = ""
+    pub skip: bool = false
+}
+
+/// Compile-time derivable JSON Schema Draft 2020-12 producer for runtime `422` validation and
+/// OpenAPI 3.1 / Scalar docs.
+///
+///     @derive(std.Json, aortix.ToSchema)
+///     @aortix.ToSchema(strict: true)
+///     pub struct CreateTask {
+///         /// Short task title.
+///         @aortix.ToSchema(min_len: 1, max_len: 200)
+///         pub title: str
+///         @aortix.ToSchema(min: 1, max: 5)
+///         pub priority: i64 = 1i64
+///     }
+@deriver(
+    aortix.derive_to_schema,
+    attrs: aortix.SchemaAttrs,
+    uses: [
+        aortix.Schema.object,
+        aortix.Schema.string,
+        aortix.Schema.prop,
+        aortix.Schema.optional,
+        aortix.Schema.strict,
+        aortix.Schema.description,
+        aortix.Schema.min_len,
+        aortix.Schema.max_len,
+        aortix.Schema.min_i64,
+        aortix.Schema.max_i64,
+        aortix.Schema.min_f64,
+        aortix.Schema.max_f64,
+        aortix.Schema.min_items,
+        aortix.Schema.max_items,
+        aortix.Schema.format,
+        aortix.Schema.example,
+        aortix.Schema.nullable,
+        aortix.Schema.enum_values,
+    ],
+)
+pub trait ToSchema {
+    fn schema() -> Schema
+    fn schema_name() -> str
+}
+
+impl ToSchema for str {
+    fn schema() -> Schema { Schema.string() }
+    fn schema_name() -> str { "string" }
+}
+
+impl ToSchema for bool {
+    fn schema() -> Schema { Schema.boolean() }
+    fn schema_name() -> str { "boolean" }
+}
+
+impl ToSchema for i8 {
+    fn schema() -> Schema { Schema.integer().min_i64(-128i64).max_i64(127i64) }
+    fn schema_name() -> str { "integer" }
+}
+
+impl ToSchema for i16 {
+    fn schema() -> Schema { Schema.integer().min_i64(-32768i64).max_i64(32767i64) }
+    fn schema_name() -> str { "integer" }
+}
+
+impl ToSchema for i32 {
+    fn schema() -> Schema { Schema.integer().min_i64(-2147483648i64).max_i64(2147483647i64) }
+    fn schema_name() -> str { "integer" }
+}
+
+impl ToSchema for i64 {
+    fn schema() -> Schema { Schema.integer().min_i64(std.i64.MIN).max_i64(std.i64.MAX) }
+    fn schema_name() -> str { "integer" }
+}
+
+impl ToSchema for u8 {
+    fn schema() -> Schema { Schema.integer().min_i64(0i64).max_i64(255i64) }
+    fn schema_name() -> str { "integer" }
+}
+
+impl ToSchema for u16 {
+    fn schema() -> Schema { Schema.integer().min_i64(0i64).max_i64(65535i64) }
+    fn schema_name() -> str { "integer" }
+}
+
+impl ToSchema for u32 {
+    fn schema() -> Schema { Schema.integer().min_i64(0i64).max_i64(4294967295i64) }
+    fn schema_name() -> str { "integer" }
+}
+
+impl ToSchema for u64 {
+    fn schema() -> Schema { Schema.integer().min_i64(0i64) }
+    fn schema_name() -> str { "integer" }
+}
+
+impl ToSchema for f32 {
+    fn schema() -> Schema { Schema.number() }
+    fn schema_name() -> str { "number" }
+}
+
+impl ToSchema for f64 {
+    fn schema() -> Schema { Schema.number() }
+    fn schema_name() -> str { "number" }
+}
+
+impl ToSchema for std.json.Value {
+    fn schema() -> Schema { Schema.any() }
+    fn schema_name() -> str { "any" }
+}
+
+impl<T: ToSchema> ToSchema for Option<T> {
+    fn schema() -> Schema { T.schema().nullable() }
+    fn schema_name() -> str { T.schema_name() }
+}
+
+impl<T: ToSchema> ToSchema for Vec<T> {
+    fn schema() -> Schema { Schema.array(T.schema()) }
+    fn schema_name() -> str { "${T.schema_name()}List" }
+}
+
+// ---------------------------------------------------------------------------
+// Compile-time deriver (`aortix.derive_to_schema`)
+// ---------------------------------------------------------------------------
+
+priv struct DeriveSchemaUses {
+    pub fn_object: std.meta.Def
+    pub fn_string: std.meta.Def
+    pub fn_prop: std.meta.Def
+    pub fn_optional: std.meta.Def
+    pub fn_strict: std.meta.Def
+    pub fn_description: std.meta.Def
+    pub fn_min_len: std.meta.Def
+    pub fn_max_len: std.meta.Def
+    pub fn_min_i64: std.meta.Def
+    pub fn_max_i64: std.meta.Def
+    pub fn_min_f64: std.meta.Def
+    pub fn_max_f64: std.meta.Def
+    pub fn_min_items: std.meta.Def
+    pub fn_max_items: std.meta.Def
+    pub fn_format: std.meta.Def
+    pub fn_example: std.meta.Def
+    pub fn_nullable: std.meta.Def
+    pub fn_enum_values: std.meta.Def
+}
+
+priv fn load_derive_uses(s: std.meta.Schema) -> DeriveSchemaUses fails { std.meta.Refused } {
+    DeriveSchemaUses {
+        fn_object: std.meta.declared_use(s, "aortix.Schema.object")?,
+        fn_string: std.meta.declared_use(s, "aortix.Schema.string")?,
+        fn_prop: std.meta.declared_use(s, "aortix.Schema.prop")?,
+        fn_optional: std.meta.declared_use(s, "aortix.Schema.optional")?,
+        fn_strict: std.meta.declared_use(s, "aortix.Schema.strict")?,
+        fn_description: std.meta.declared_use(s, "aortix.Schema.description")?,
+        fn_min_len: std.meta.declared_use(s, "aortix.Schema.min_len")?,
+        fn_max_len: std.meta.declared_use(s, "aortix.Schema.max_len")?,
+        fn_min_i64: std.meta.declared_use(s, "aortix.Schema.min_i64")?,
+        fn_max_i64: std.meta.declared_use(s, "aortix.Schema.max_i64")?,
+        fn_min_f64: std.meta.declared_use(s, "aortix.Schema.min_f64")?,
+        fn_max_f64: std.meta.declared_use(s, "aortix.Schema.max_f64")?,
+        fn_min_items: std.meta.declared_use(s, "aortix.Schema.min_items")?,
+        fn_max_items: std.meta.declared_use(s, "aortix.Schema.max_items")?,
+        fn_format: std.meta.declared_use(s, "aortix.Schema.format")?,
+        fn_example: std.meta.declared_use(s, "aortix.Schema.example")?,
+        fn_nullable: std.meta.declared_use(s, "aortix.Schema.nullable")?,
+        fn_enum_values: std.meta.declared_use(s, "aortix.Schema.enum_values")?,
+    }
+}
+
+priv fn ds_refuse(field: str, reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason: reason.clone() }
+}
+
+priv fn ds_arg_move(e: std.meta.Expr) -> std.meta.CallArg {
+    std.meta.CallArg { convention: .Move, value: e }
+}
+
+priv fn ds_arg_read(e: std.meta.Expr) -> std.meta.CallArg {
+    std.meta.CallArg { convention: .Read, value: e }
+}
+
+priv fn ds_i64_lit(mut b: std.meta.Builder, value: i64) -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Lit { lit: .I64 { value } })
+}
+
+priv fn ds_f64_lit(mut b: std.meta.Builder, value: f64) -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Lit { lit: .F64 { bits: value.to_bits() } })
+}
+
+priv fn ds_str_list(mut b: std.meta.Builder, vals: [str]) -> std.meta.Expr {
+    let items: Vec<std.meta.ListItem> = []
+    for i in 0..vals.len() {
+        let lit = std.meta.str_lit(mut b, vals[i])
+        items.push(.Value { expr: lit })
+    }
+    std.meta.push_expr(mut b, .List { items, clause: .None })
+}
+
+priv fn ds_is_valid_rename_all(case: str) -> bool {
+    case.is_empty()
+        || case == "snake_case"
+        || case == "camelCase"
+        || case == "kebab-case"
+        || case == "lowercase"
+        || case == "UPPERCASE"
+        || case == "PascalCase"
+        || case == "SCREAMING_SNAKE_CASE"
+}
+
+priv fn ds_apply_case(ident: str, case: str) -> str {
+    if case.is_empty() { return ident.clone() }
+    let b: [u8] = ident
+    for i in 0..b.len() {
+        if b[i] >= 128u8 { return ident.clone() }
+    }
+    let low = ""
+    for i in 0..b.len() {
+        let c = b[i]
+        let upper = c >= 'A' && c <= 'Z'
+        if upper && i > 0u64 && b[i - 1u64] != '_' {
+            let prev_upper = b[i - 1u64] >= 'A' && b[i - 1u64] <= 'Z'
+            let next_lower = i + 1u64 < b.len() && b[i + 1u64] >= 'a' && b[i + 1u64] <= 'z'
+            if !prev_upper || next_lower {
+                low.push("_")
+            }
+        }
+        let lc: u8 = if upper { c + 32u8 } else { c }
+        std.text.push_byte(mut low, lc & 127u8)
+    }
+    let raw_words = low.split("_")
+    let words: Vec<str> = []
+    for i in 0..raw_words.len() {
+        if !raw_words[i].is_empty() {
+            words.push(raw_words[i].clone())
+        }
+    }
+    if words.is_empty() {
+        return ident.clone()
+    }
+    if case == "lowercase" {
+        return std.text.ascii_lower_str(ident)
+    }
+    if case == "UPPERCASE" {
+        return std.text.ascii_upper_str(ident)
+    }
+    if case == "snake_case" {
+        return std.text.join(words, "_")
+    }
+    if case == "kebab-case" {
+        return std.text.join(words, "-")
+    }
+    if case == "SCREAMING_SNAKE_CASE" {
+        return std.text.ascii_upper_str(std.text.join(words, "_"))
+    }
+    let out = ""
+    for i in 0..words.len() {
+        let w = words[i]
+        if i == 0u64 && case == "camelCase" {
+            out.push(w)
+        } else {
+            out.push(std.text.ascii_upper_str(w[0..1].clone()))
+            if w.len() > 1u64 {
+                out.push(w[1..w.len()])
+            }
+        }
+    }
+    out
+}
+
+priv fn ds_clean_doc(doc: str) -> str {
+    let trimmed = doc.trim()
+    if trimmed.is_empty() { return "" }
+    let lines = trimmed.lines()
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        let l = lines[i].trim()
+        if !l.is_empty() {
+            out.push(l)
+        }
+    }
+    std.text.join(out, " ")
+}
+
+/// Default OpenAPI component schema name:
+/// - Top-level `pkg.CreateTask` -> `"CreateTask"`
+/// - Nested `pkg.v1.Item` -> `"v1_Item"` (avoids silent collision across sub-namespaces)
+priv fn ds_default_schema_name(info: std.meta.DefInfo) -> str {
+    let parts = info.path.split(".")
+    if parts.len() <= 2u64 {
+        return info.name.clone()
+    }
+    let sub: Vec<str> = []
+    for i in 1..parts.len() {
+        sub.push(parts[i].clone())
+    }
+    std.text.join(sub, "_")
+}
+
+priv fn ds_is_option_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    if ty.id >= s.types.len() { return false }
+    match s.types[ty.id] {
+        .Named { def, .. } => std.meta.def_info(s, def).path == "std.Option"
+        _ => false
+    }
+}
+
+priv fn ds_unwrap_option_ty(s: std.meta.Schema, ty: std.meta.Ty) -> std.meta.Ty {
+    if ty.id >= s.types.len() { return ty }
+    match s.types[ty.id] {
+        .Named { def, args } => {
+            if std.meta.def_info(s, def).path == "std.Option" && args.len() == 1u64 {
+                return args[0u64]
+            }
+            ty
+        }
+        _ => ty
+    }
+}
+
+priv fn ds_is_unit_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    if ty.id >= s.types.len() { return false }
+    match s.types[ty.id] {
+        .Unit => true
+        _ => false
+    }
+}
+
+@derive(Copy)
+priv enum FieldKind {
+    String
+    Int { has_lo: bool, lo: i64, has_hi: bool, hi: i64 }
+    Float
+    Bool
+    Array
+    ObjectOrEnum
+    Any
+}
+
+priv fn ds_classify_ty(s: std.meta.Schema, ty: std.meta.Ty) -> FieldKind {
+    let inner = ds_unwrap_option_ty(s, ty)
+    if inner.id >= s.types.len() { return .Any }
+    match s.types[inner.id] {
+        .Str => .String
+        .Bool => .Bool
+        .Scalar { kind } => match kind {
+            .I8 => .Int { has_lo: true, lo: -128i64, has_hi: true, hi: 127i64 }
+            .I16 => .Int { has_lo: true, lo: -32768i64, has_hi: true, hi: 32767i64 }
+            .I32 => .Int { has_lo: true, lo: -2147483648i64, has_hi: true, hi: 2147483647i64 }
+            .I64 => .Int { has_lo: true, lo: std.i64.MIN, has_hi: true, hi: std.i64.MAX }
+            .U8 => .Int { has_lo: true, lo: 0i64, has_hi: true, hi: 255i64 }
+            .U16 => .Int { has_lo: true, lo: 0i64, has_hi: true, hi: 65535i64 }
+            .U32 => .Int { has_lo: true, lo: 0i64, has_hi: true, hi: 4294967295i64 }
+            .U64 => .Int { has_lo: true, lo: 0i64, has_hi: false, hi: 0i64 }
+            .F32 | .F64 | .F16 => .Float
+            .Bool => .Bool
+        }
+        .Named { def, .. } => {
+            let info = std.meta.def_info(s, def)
+            if info.path == "std.Vec" {
+                .Array
+            } else if info.path == "std.json.Value" {
+                .Any
+            } else {
+                match info.shape {
+                    .Refined { refined } => ds_classify_ty(s, refined.base)
+                    _ => .ObjectOrEnum
+                }
+            }
+        }
+        .Array { .. } | .Slice { .. } | .Buf { .. } => .Array
+        _ => .Any
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cycle detection (refuses direct & mutually recursive structs at compile time)
+// ---------------------------------------------------------------------------
+
+priv fn ds_contains_u64(xs: [u64], v: u64) -> bool {
+    for i in 0..xs.len() {
+        if xs[i] == v { return true }
+    }
+    false
+}
+
+priv fn ds_ty_contains_cycle(
+    s: std.meta.Schema,
+    ty: std.meta.Ty,
+    target_id: u64,
+    mut visited_defs: Vec<u64>,
+    depth: u64,
+) -> bool {
+    if depth > 64u64 || ty.id >= s.types.len() {
+        return false
+    }
+    match s.types[ty.id] {
+        .Named { def, args } => {
+            if def.id == target_id {
+                return true
+            }
+            for ai in 0..args.len() {
+                if ds_ty_contains_cycle(s, args[ai], target_id, mut visited_defs, depth + 1u64) {
+                    return true
+                }
+            }
+            if ds_contains_u64(visited_defs.view_of(), def.id) {
+                return false
+            }
+            visited_defs.push(def.id)
+            let info = std.meta.def_info(s, def)
+            match info.shape {
+                .Struct { fields, .. } => {
+                    for fi in 0..fields.len() {
+                        let f = fields[fi]
+                        let fty = std.meta.field_self(f) ?? f.ty
+                        if ds_ty_contains_cycle(s, fty, target_id, mut visited_defs, depth + 1u64) {
+                            return true
+                        }
+                    }
+                    false
+                }
+                .Enum { variants, .. } => {
+                    for vi in 0..variants.len() {
+                        let vf = variants[vi].fields
+                        for fi in 0..vf.len() {
+                            let fty = std.meta.field_self(vf[fi]) ?? vf[fi].ty
+                            if ds_ty_contains_cycle(s, fty, target_id, mut visited_defs, depth + 1u64) {
+                                return true
+                            }
+                        }
+                    }
+                    false
+                }
+                .Refined { refined } => ds_ty_contains_cycle(s, refined.base, target_id, mut visited_defs, depth + 1u64)
+                _ => false
+            }
+        }
+        .Slice { elem } | .Array { elem, .. } | .Buf { elem } | .View { elem } | .Mut { elem } => {
+            ds_ty_contains_cycle(s, elem, target_id, mut visited_defs, depth + 1u64)
+        }
+        .Tuple { items } => {
+            for i in 0..items.len() {
+                if ds_ty_contains_cycle(s, items[i], target_id, mut visited_defs, depth + 1u64) {
+                    return true
+                }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+priv fn ds_refuse_cycle(s: std.meta.Schema, fields: Vec<std.meta.Field>) fails { std.meta.Refused } {
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let fty = std.meta.field_self(f) ?? f.ty
+        let visited: Vec<u64> = []
+        if ds_ty_contains_cycle(s, fty, s.target.id, mut visited, 0u64) {
+            fail ds_refuse(f.name, "recursive or mutually recursive type cannot derive `aortix.ToSchema` (would cause infinite recursion); use `Schema.ref_name` manually")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Refined type numeric bound extraction
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+priv struct RefinedBounds {
+    pub has_min: bool = false
+    pub min: i64 = 0i64
+    pub has_max: bool = false
+    pub max: i64 = 0i64
+    pub has_min_f64: bool = false
+    pub min_f64: f64 = 0.0
+    pub has_max_f64: bool = false
+    pub max_f64: f64 = 0.0
+}
+
+priv fn ds_parse_i64_opt(text: str) -> Option<i64> {
+    (try std.num.parse_i64(text.trim())).ok()
+}
+
+priv fn ds_parse_f64_opt(text: str) -> Option<f64> {
+    if (try std.num.parse_f64(text.trim())).ok() is .Some(v) {
+        if v.is_finite() { return .Some(v) }
+    }
+    .None
+}
+
+priv fn ds_apply_refined_cmp(lhs: str, op: str, rhs: str, is_float: bool, mut rb: RefinedBounds) {
+    let l = lhs.trim()
+    let r = rhs.trim()
+    if l == "self" {
+        if is_float {
+            if ds_parse_f64_opt(r) is .Some(n) {
+                if op == ">=" || op == ">" {
+                    if !rb.has_min_f64 || n > rb.min_f64 { rb.has_min_f64 = true; rb.min_f64 = n }
+                } else if op == "<=" || op == "<" {
+                    if !rb.has_max_f64 || n < rb.max_f64 { rb.has_max_f64 = true; rb.max_f64 = n }
+                }
+            }
+        } else if ds_parse_i64_opt(r) is .Some(n) {
+            if op == ">=" {
+                if !rb.has_min || n > rb.min { rb.has_min = true; rb.min = n }
+            } else if op == ">" && n < std.i64.MAX {
+                let v = n + 1i64
+                if !rb.has_min || v > rb.min { rb.has_min = true; rb.min = v }
+            } else if op == "<=" {
+                if !rb.has_max || n < rb.max { rb.has_max = true; rb.max = n }
+            } else if op == "<" && n > std.i64.MIN {
+                let v = n - 1i64
+                if !rb.has_max || v < rb.max { rb.has_max = true; rb.max = v }
+            }
+        }
+    } else if r == "self" {
+        if op == "<=" { ds_apply_refined_cmp("self", ">=", l, is_float, mut rb) }
+        else if op == "<" { ds_apply_refined_cmp("self", ">", l, is_float, mut rb) }
+        else if op == ">=" { ds_apply_refined_cmp("self", "<=", l, is_float, mut rb) }
+        else if op == ">" { ds_apply_refined_cmp("self", "<", l, is_float, mut rb) }
+    }
+}
+
+priv fn ds_extract_refined_bounds(rule: str, is_float: bool) -> RefinedBounds {
+    let rb = RefinedBounds {}
+    // Disjunctions or negations (`||`, `!`) cannot be safely decomposed by splitting `&&`.
+    if rule.is_empty() || rule.contains("||") || rule.contains("!") {
+        return rb
+    }
+    let parts = rule.split("&&")
+    for i in 0..parts.len() {
+        let p = parts[i].trim()
+        let ops: Vec<str> = ["<=", ">=", "<", ">"]
+        for oi in 0..ops.len() {
+            let op = ops[oi]
+            let at = p.find(op) ?? std.u64.MAX
+            if at != std.u64.MAX {
+                ds_apply_refined_cmp(p[0..at], op, p[at + op.len()..p.len()], is_float, mut rb)
+                break
+            }
+        }
+    }
+    rb
+}
+
+// ---------------------------------------------------------------------------
+// Header & field attribute parsing
+// ---------------------------------------------------------------------------
+
+priv struct HeaderCfg {
+    pub name: str = ""
+    pub strict: bool = false
+    pub rename_all: str = ""
+    pub description: str = ""
+    pub example: str = ""
+    pub nullable: bool = false
+}
+
+priv fn ds_parse_header(attrs: Vec<std.meta.AttrArg>, target_name: str, is_enum: bool) -> HeaderCfg fails { std.meta.Refused } {
+    let cfg = HeaderCfg {}
+    for i in 0..attrs.len() {
+        let a = attrs[i]
+        match a.key {
+            "name" => {
+                if a.value is .Str { value } {
+                    if value.is_empty() {
+                        fail ds_refuse(target_name, "`name` cannot be empty")
+                    }
+                    cfg.name = value.clone()
+                }
+            }
+            "strict" => {
+                if is_enum {
+                    fail ds_refuse(target_name, "`strict` is only supported on structs, not enums")
+                }
+                if a.value is .Bool { value } { cfg.strict = value }
+            }
+            "rename_all" => {
+                if a.value is .Str { value } {
+                    if !ds_is_valid_rename_all(value) {
+                        fail ds_refuse(target_name, "unsupported `rename_all`: \"$value\"")
+                    }
+                    cfg.rename_all = value.clone()
+                }
+            }
+            "description" => {
+                if a.value is .Str { value } { cfg.description = value.clone() }
+            }
+            "example" => {
+                if a.value is .Str { value } { cfg.example = value.clone() }
+            }
+            "nullable" => {
+                if a.value is .Bool { value } { cfg.nullable = value }
+            }
+            _ => {
+                fail ds_refuse(target_name, "attribute `${a.key}` is only allowed on fields, not on the type header")
+            }
+        }
+    }
+    cfg
+}
+
+priv struct FieldCfg {
+    pub rename: str = ""
+    pub has_min_len: bool = false
+    pub min_len: u64 = 0u64
+    pub has_max_len: bool = false
+    pub max_len: u64 = 0u64
+    pub has_min: bool = false
+    pub min: i64 = 0i64
+    pub has_max: bool = false
+    pub max: i64 = 0i64
+    pub has_min_f64: bool = false
+    pub min_f64: f64 = 0.0
+    pub has_max_f64: bool = false
+    pub max_f64: f64 = 0.0
+    pub has_min_items: bool = false
+    pub min_items: u64 = 0u64
+    pub has_max_items: bool = false
+    pub max_items: u64 = 0u64
+    pub format: str = ""
+    pub example: str = ""
+    pub description: str = ""
+    pub nullable: bool = false
+    pub optional: bool = false
+    pub values: Vec<str> = []
+    pub skip: bool = false
+}
+
+priv fn ds_parse_field_attrs(attrs: Vec<std.meta.AttrArg>, field_name: str) -> FieldCfg fails { std.meta.Refused } {
+    let cfg = FieldCfg {}
+    for i in 0..attrs.len() {
+        let a = attrs[i]
+        match a.key {
+            "name" | "strict" | "rename_all" => {
+                fail ds_refuse(field_name, "attribute `${a.key}` is only allowed on the type header, not on fields")
+            }
+            "rename" => {
+                if a.value is .Str { value } {
+                    if value.is_empty() {
+                        fail ds_refuse(field_name, "`rename` cannot be empty")
+                    }
+                    cfg.rename = value.clone()
+                }
+            }
+            "min_len" => {
+                if a.value is .Int { value } {
+                    if value < 0i64 { fail ds_refuse(field_name, "`min_len` must be >= 0") }
+                    cfg.has_min_len = true
+                    cfg.min_len = value.to_u64()
+                }
+            }
+            "max_len" => {
+                if a.value is .Int { value } {
+                    if value < 0i64 { fail ds_refuse(field_name, "`max_len` must be >= 0") }
+                    cfg.has_max_len = true
+                    cfg.max_len = value.to_u64()
+                }
+            }
+            "min" => {
+                if a.value is .Int { value } {
+                    cfg.has_min = true
+                    cfg.min = value
+                }
+            }
+            "max" => {
+                if a.value is .Int { value } {
+                    cfg.has_max = true
+                    cfg.max = value
+                }
+            }
+            "min_f64" => {
+                if a.value is .Str { value } {
+                    let parsed = (try std.num.parse_f64(value.trim())).ok()
+                    let .Some(v) = parsed else {
+                        fail ds_refuse(field_name, "`min_f64` must be a valid finite float string")
+                    }
+                    if !v.is_finite() {
+                        fail ds_refuse(field_name, "`min_f64` must be finite")
+                    }
+                    cfg.has_min_f64 = true
+                    cfg.min_f64 = v
+                }
+            }
+            "max_f64" => {
+                if a.value is .Str { value } {
+                    let parsed = (try std.num.parse_f64(value.trim())).ok()
+                    let .Some(v) = parsed else {
+                        fail ds_refuse(field_name, "`max_f64` must be a valid finite float string")
+                    }
+                    if !v.is_finite() {
+                        fail ds_refuse(field_name, "`max_f64` must be finite")
+                    }
+                    cfg.has_max_f64 = true
+                    cfg.max_f64 = v
+                }
+            }
+            "min_items" => {
+                if a.value is .Int { value } {
+                    if value < 0i64 { fail ds_refuse(field_name, "`min_items` must be >= 0") }
+                    cfg.has_min_items = true
+                    cfg.min_items = value.to_u64()
+                }
+            }
+            "max_items" => {
+                if a.value is .Int { value } {
+                    if value < 0i64 { fail ds_refuse(field_name, "`max_items` must be >= 0") }
+                    cfg.has_max_items = true
+                    cfg.max_items = value.to_u64()
+                }
+            }
+            "format" => {
+                if a.value is .Str { value } { cfg.format = value.clone() }
+            }
+            "example" => {
+                if a.value is .Str { value } { cfg.example = value.clone() }
+            }
+            "description" => {
+                if a.value is .Str { value } { cfg.description = value.clone() }
+            }
+            "nullable" => {
+                if a.value is .Bool { value } { cfg.nullable = value }
+            }
+            "optional" => {
+                if a.value is .Bool { value } { cfg.optional = value }
+            }
+            "values" => {
+                if a.value is .Str { value } {
+                    let parts = value.split(",")
+                    let vals: Vec<str> = []
+                    for pi in 0..parts.len() {
+                        let p = parts[pi].trim()
+                        if !p.is_empty() { vals.push(p) }
+                    }
+                    if vals.is_empty() {
+                        fail ds_refuse(field_name, "`values` must list at least one non-empty enum value")
+                    }
+                    cfg.values = vals
+                }
+            }
+            "skip" => {
+                if a.value is .Bool { value } { cfg.skip = value }
+            }
+            _ => {
+                fail ds_refuse(field_name, "unknown `@aortix.ToSchema` attribute `${a.key}`")
+            }
+        }
+    }
+    if cfg.has_min_len && cfg.has_max_len && cfg.min_len > cfg.max_len {
+        fail ds_refuse(field_name, "`min_len` (${cfg.min_len}) cannot exceed `max_len` (${cfg.max_len})")
+    }
+    if cfg.has_min && cfg.has_max && cfg.min > cfg.max {
+        fail ds_refuse(field_name, "`min` (${cfg.min}) cannot exceed `max` (${cfg.max})")
+    }
+    if cfg.has_min_f64 && cfg.has_max_f64 && cfg.min_f64 > cfg.max_f64 {
+        fail ds_refuse(field_name, "`min_f64` cannot exceed `max_f64`")
+    }
+    if cfg.has_min_items && cfg.has_max_items && cfg.min_items > cfg.max_items {
+        fail ds_refuse(field_name, "`min_items` (${cfg.min_items}) cannot exceed `max_items` (${cfg.max_items})")
+    }
+    cfg
+}
+
+priv fn ds_validate_field_type_attrs(
+    field_name: str,
+    fkind: FieldKind,
+    rb: RefinedBounds,
+    cfg: FieldCfg,
+) -> (Option<i64>, Option<i64>, Option<f64>, Option<f64>) fails { std.meta.Refused } {
+    let has_str_attr = cfg.has_min_len || cfg.has_max_len || !cfg.format.is_empty() || !cfg.values.is_empty()
+    let has_int_attr = cfg.has_min || cfg.has_max
+    let has_flt_attr = cfg.has_min_f64 || cfg.has_max_f64
+    let has_arr_attr = cfg.has_min_items || cfg.has_max_items
+
+    if has_str_attr && !(fkind is .String) {
+        fail ds_refuse(field_name, "`min_len`/`max_len`/`format`/`values` are only supported on `str` (or `Option<str>`) fields")
+    }
+    if has_int_attr && !(fkind is .Int { .. }) {
+        fail ds_refuse(field_name, "`min`/`max` are only supported on integer fields (use `min_f64`/`max_f64` for floats)")
+    }
+    if has_flt_attr && !(fkind is .Float) {
+        fail ds_refuse(field_name, "`min_f64`/`max_f64` are only supported on `f32`/`f64` fields")
+    }
+    if has_arr_attr && !(fkind is .Array) {
+        fail ds_refuse(field_name, "`min_items`/`max_items` are only supported on `Vec<T>` fields")
+    }
+
+    let eff_min: Option<i64> = .None
+    let eff_max: Option<i64> = .None
+    if fkind is .Int { has_lo, lo, has_hi, hi } {
+        let base_lo: Option<i64> = if has_lo { .Some(lo) } else { .None }
+        let base_hi: Option<i64> = if has_hi { .Some(hi) } else { .None }
+        if rb.has_min {
+            if base_lo is .Some(bl) {
+                if rb.min > bl { base_lo = .Some(rb.min) }
+            } else {
+                base_lo = .Some(rb.min)
+            }
+        }
+        if rb.has_max {
+            if base_hi is .Some(bh) {
+                if rb.max < bh { base_hi = .Some(rb.max) }
+            } else {
+                base_hi = .Some(rb.max)
+            }
+        }
+        if cfg.has_min {
+            if base_lo is .Some(bl) {
+                if cfg.min < bl {
+                    fail ds_refuse(field_name, "`min` (${cfg.min}) widens field minimum ($bl)")
+                }
+            }
+            eff_min = .Some(cfg.min)
+        } else if rb.has_min {
+            eff_min = base_lo
+        }
+        if cfg.has_max {
+            if base_hi is .Some(bh) {
+                if cfg.max > bh {
+                    fail ds_refuse(field_name, "`max` (${cfg.max}) widens field maximum ($bh)")
+                }
+            }
+            eff_max = .Some(cfg.max)
+        } else if rb.has_max {
+            eff_max = base_hi
+        }
+        let check_lo: Option<i64> = if eff_min.is_some() { eff_min } else { base_lo }
+        let check_hi: Option<i64> = if eff_max.is_some() { eff_max } else { base_hi }
+        if check_lo is .Some(cl) {
+            if check_hi is .Some(ch) {
+                if cl > ch {
+                    fail ds_refuse(field_name, "effective integer range [$cl, $ch] is empty/inverted")
+                }
+            }
+        }
+    }
+
+    let eff_min_f64: Option<f64> = .None
+    let eff_max_f64: Option<f64> = .None
+    if fkind is .Float {
+        if cfg.has_min_f64 {
+            if rb.has_min_f64 && cfg.min_f64 < rb.min_f64 {
+                fail ds_refuse(field_name, "`min_f64` widens refined minimum")
+            }
+            eff_min_f64 = .Some(cfg.min_f64)
+        } else if rb.has_min_f64 {
+            eff_min_f64 = .Some(rb.min_f64)
+        }
+        if cfg.has_max_f64 {
+            if rb.has_max_f64 && cfg.max_f64 > rb.max_f64 {
+                fail ds_refuse(field_name, "`max_f64` widens refined maximum")
+            }
+            eff_max_f64 = .Some(cfg.max_f64)
+        } else if rb.has_max_f64 {
+            eff_max_f64 = .Some(rb.max_f64)
+        }
+        if eff_min_f64 is .Some(fl) {
+            if eff_max_f64 is .Some(fh) {
+                if fl > fh {
+                    fail ds_refuse(field_name, "effective float range is empty/inverted")
+                }
+            }
+        }
+    }
+
+    (eff_min, eff_max, eff_min_f64, eff_max_f64)
+}
+
+priv fn ds_apply_field_mods(
+    mut b: std.meta.Builder,
+    uses: DeriveSchemaUses,
+    base: std.meta.Expr,
+    eff_min: Option<i64>,
+    eff_max: Option<i64>,
+    eff_min_f64: Option<f64>,
+    eff_max_f64: Option<f64>,
+    cfg: FieldCfg,
+    doc: str,
+) -> std.meta.Expr {
+    let e = base
+    if cfg.has_min_len {
+        let lit = std.meta.u64_lit(mut b, cfg.min_len)
+        e = std.meta.fn_call(mut b, uses.fn_min_len, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if cfg.has_max_len {
+        let lit = std.meta.u64_lit(mut b, cfg.max_len)
+        e = std.meta.fn_call(mut b, uses.fn_max_len, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if eff_min is .Some(v) {
+        let lit = ds_i64_lit(mut b, v)
+        e = std.meta.fn_call(mut b, uses.fn_min_i64, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if eff_max is .Some(v) {
+        let lit = ds_i64_lit(mut b, v)
+        e = std.meta.fn_call(mut b, uses.fn_max_i64, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if eff_min_f64 is .Some(v) {
+        let lit = ds_f64_lit(mut b, v)
+        e = std.meta.fn_call(mut b, uses.fn_min_f64, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if eff_max_f64 is .Some(v) {
+        let lit = ds_f64_lit(mut b, v)
+        e = std.meta.fn_call(mut b, uses.fn_max_f64, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if cfg.has_min_items {
+        let lit = std.meta.u64_lit(mut b, cfg.min_items)
+        e = std.meta.fn_call(mut b, uses.fn_min_items, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if cfg.has_max_items {
+        let lit = std.meta.u64_lit(mut b, cfg.max_items)
+        e = std.meta.fn_call(mut b, uses.fn_max_items, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if !cfg.format.is_empty() {
+        let lit = std.meta.str_lit(mut b, cfg.format)
+        e = std.meta.fn_call(mut b, uses.fn_format, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if !cfg.values.is_empty() {
+        let list_e = ds_str_list(mut b, cfg.values)
+        e = std.meta.fn_call(mut b, uses.fn_enum_values, [ds_arg_move(e), ds_arg_move(list_e)])
+    }
+    if !cfg.example.is_empty() {
+        let lit = std.meta.str_lit(mut b, cfg.example)
+        e = std.meta.fn_call(mut b, uses.fn_example, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    let desc = if !cfg.description.is_empty() { cfg.description.clone() } else { ds_clean_doc(doc) }
+    if !desc.is_empty() {
+        let lit = std.meta.str_lit(mut b, desc)
+        e = std.meta.fn_call(mut b, uses.fn_description, [ds_arg_move(e), ds_arg_read(lit)])
+    }
+    if cfg.nullable {
+        e = std.meta.fn_call(mut b, uses.fn_nullable, [ds_arg_move(e)])
+    }
+    e
+}
+
+priv fn ds_contains_str(xs: [str], needle: str) -> bool {
+    for i in 0..xs.len() {
+        if xs[i] == needle { return true }
+    }
+    false
+}
+
+/// Deriver for `@derive(aortix.ToSchema)` on structs and unit enums.
+@budget(max_steps: 20_000_000)
+pub fn derive_to_schema(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    std.meta.check_target_non_generic(s, "aortix.ToSchema")?
+    let uses = load_derive_uses(s)?
+    let b = std.meta.builder(s)
+    let info = std.meta.def_info(s, s.target)
+    let header_attrs = std.meta.def_attrs(s, s.target)
+
+    let chosen_name = ds_default_schema_name(info)
+    let schema_expr = match info.shape {
+        .Struct { fields, .. } => {
+            ds_refuse_cycle(s, fields)?
+            let hcfg = ds_parse_header(header_attrs, info.name, false)?
+            if !hcfg.name.is_empty() {
+                chosen_name = hcfg.name.clone()
+            }
+            let obj = std.meta.fn_call(mut b, uses.fn_object, [])
+            let seen_keys: Vec<str> = []
+            for i in 0..fields.len() {
+                let f = fields[i]
+                if ds_is_unit_ty(s, f.ty) { continue }
+                let fcfg = ds_parse_field_attrs(f.attrs, f.name)?
+                let call_ty = std.meta.field_self(f) ?? f.ty
+                let has_default = match f.default {
+                    .Required => false
+                    _ => true
+                }
+                let is_opt_ty = ds_is_option_ty(s, call_ty)
+                if fcfg.skip {
+                    if !has_default && !is_opt_ty {
+                        fail ds_refuse(f.name, "`skip: true` requires a field default or `Option<T>` so JSON decode cannot fail on omitted keys")
+                    }
+                    continue
+                }
+
+                let wire_key = if !fcfg.rename.is_empty() {
+                    fcfg.rename.clone()
+                } else {
+                    ds_apply_case(f.name, hcfg.rename_all)
+                }
+                if wire_key.is_empty() {
+                    fail ds_refuse(f.name, "derived JSON property name cannot be empty")
+                }
+                if ds_contains_str(seen_keys, wire_key) {
+                    fail ds_refuse(f.name, "duplicate JSON property name \"$wire_key\"")
+                }
+                seen_keys.push(wire_key.clone())
+
+                let fkind = ds_classify_ty(s, call_ty)
+                let is_float = fkind is .Float
+                let rb = match f.refined {
+                    .Some(rf) => ds_extract_refined_bounds(rf.rule, is_float)
+                    .None => RefinedBounds {}
+                }
+                let (eff_min, eff_max, eff_min_f64, eff_max_f64) = ds_validate_field_type_attrs(f.name, fkind, rb, fcfg)?
+
+                let raw_prop = std.meta.trait_call_typed(mut b, s.trait_def, "schema", [call_ty], [])
+                let prop_expr = ds_apply_field_mods(mut b, uses, raw_prop, eff_min, eff_max, eff_min_f64, eff_max_f64, fcfg, f.doc)
+
+                let is_opt = fcfg.optional || has_default || is_opt_ty
+                let key_lit = std.meta.str_lit(mut b, wire_key)
+                let add_fn = if is_opt { uses.fn_optional } else { uses.fn_prop }
+                obj = std.meta.fn_call(mut b, add_fn, [ds_arg_move(obj), ds_arg_read(key_lit), ds_arg_move(prop_expr)])
+            }
+            if hcfg.strict {
+                obj = std.meta.fn_call(mut b, uses.fn_strict, [ds_arg_move(obj)])
+            }
+            let desc = if !hcfg.description.is_empty() { hcfg.description.clone() } else { ds_clean_doc(info.doc) }
+            if !desc.is_empty() {
+                let dlit = std.meta.str_lit(mut b, desc)
+                obj = std.meta.fn_call(mut b, uses.fn_description, [ds_arg_move(obj), ds_arg_read(dlit)])
+            }
+            if !hcfg.example.is_empty() {
+                let elit = std.meta.str_lit(mut b, hcfg.example)
+                obj = std.meta.fn_call(mut b, uses.fn_example, [ds_arg_move(obj), ds_arg_read(elit)])
+            }
+            if hcfg.nullable {
+                obj = std.meta.fn_call(mut b, uses.fn_nullable, [ds_arg_move(obj)])
+            }
+            obj
+        }
+        .Enum { variants, .. } => {
+            let hcfg = ds_parse_header(header_attrs, info.name, true)?
+            if !hcfg.name.is_empty() {
+                chosen_name = hcfg.name.clone()
+            }
+            let vals: Vec<str> = []
+            for i in 0..variants.len() {
+                let v = variants[i]
+                if !v.fields.is_empty() {
+                    fail ds_refuse(v.name, "`@derive(aortix.ToSchema)` only supports unit enums (no payload fields)")
+                }
+                let v_rename = ""
+                let v_skip = false
+                for ai in 0..v.attrs.len() {
+                    let a = v.attrs[ai]
+                    match a.key {
+                        "rename" => {
+                            if a.value is .Str { value } {
+                                if value.is_empty() {
+                                    fail ds_refuse(v.name, "`rename` cannot be empty")
+                                }
+                                v_rename = value.clone()
+                            }
+                        }
+                        "skip" => {
+                            if a.value is .Bool { value } { v_skip = value }
+                        }
+                        _ => {
+                            fail ds_refuse(v.name, "enum variants only support `rename` and `skip` attributes")
+                        }
+                    }
+                }
+                if v_skip { continue }
+                let wire_val = if !v_rename.is_empty() {
+                    v_rename.clone()
+                } else {
+                    ds_apply_case(v.name, hcfg.rename_all)
+                }
+                if wire_val.is_empty() {
+                    fail ds_refuse(v.name, "derived enum wire value cannot be empty")
+                }
+                if ds_contains_str(vals, wire_val) {
+                    fail ds_refuse(v.name, "duplicate enum wire value \"$wire_val\"")
+                }
+                vals.push(wire_val)
+            }
+            if vals.is_empty() {
+                fail ds_refuse(info.name, "unit enum must have at least one non-skipped variant")
+            }
+            let e = std.meta.fn_call(mut b, uses.fn_string, [])
+            let list_e = ds_str_list(mut b, vals)
+            e = std.meta.fn_call(mut b, uses.fn_enum_values, [ds_arg_move(e), ds_arg_move(list_e)])
+            let desc = if !hcfg.description.is_empty() { hcfg.description.clone() } else { ds_clean_doc(info.doc) }
+            if !desc.is_empty() {
+                let dlit = std.meta.str_lit(mut b, desc)
+                e = std.meta.fn_call(mut b, uses.fn_description, [ds_arg_move(e), ds_arg_read(dlit)])
+            }
+            if !hcfg.example.is_empty() {
+                let elit = std.meta.str_lit(mut b, hcfg.example)
+                e = std.meta.fn_call(mut b, uses.fn_example, [ds_arg_move(e), ds_arg_read(elit)])
+            }
+            if hcfg.nullable {
+                e = std.meta.fn_call(mut b, uses.fn_nullable, [ds_arg_move(e)])
+            }
+            e
+        }
+        _ => {
+            fail ds_refuse(info.name, "`@derive(aortix.ToSchema)` only supports structs and unit enums")
+        }
+    }
+
+    let name_expr = std.meta.str_lit(mut b, chosen_name)
+    let fns: Vec<std.meta.ImplFn> = [
+        std.meta.ImplFn { name: "schema", overflow: .Default, body: schema_expr },
+        std.meta.ImplFn { name: "schema_name", overflow: .Default, body: name_expr },
+    ]
+    std.meta.emit(b, fns)
+}

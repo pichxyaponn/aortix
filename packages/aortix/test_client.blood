@@ -2052,10 +2052,13 @@ test "v0.4 GCRA RateLimiter, bounded LRU eviction, and scoped App.with_rate_limi
         let d4 = lim.check("k1", t0 + 5_000_000_000u64)
         assert d4.allowed && d4.remaining == 0u64
 
-        // Bounded max_keys=2: k2 fits, k3 evicts LRU when active, or expired keys first
+        // Bounded max_keys=2: k2 fits; while k1 and k2 are active, k3 fails closed (no active eviction)
+        // Once k2 expires at t0 + 10s, k3 evicts expired k2 and succeeds
         assert lim.check("k2", t0 + 5_000_000_000u64).allowed
         assert lim.key_count() == 2u64
-        assert lim.check("k3", t0 + 5_000_000_000u64).allowed
+        assert !lim.check("k3", t0 + 5_000_000_000u64).allowed
+        assert lim.key_count() == 2u64
+        assert lim.check("k3", t0 + 10_000_000_000u64).allowed
         assert lim.key_count() == 2u64
 
         // Scoped declarative rate limit on /api keeps /fast on fast_statics and preserves CORS on 429
@@ -2649,5 +2652,226 @@ test "HostCtx.query_all_decoded, cookies_all, and raw views parity" {
         let r2 = app.test_get("/items")
         assert r2.status == 200u16
         assert r2.body == "|0|0||0|true|0"
+    }
+}
+
+@overflow(wrap)
+priv fn reg_next_lcg(x: u64) -> u64 {
+    x * 6364136223846793005u64 + 1442695040888963407u64
+}
+
+priv fn reg_extract_header(raw: str, prefix: str) -> str {
+    let lines = std.text.split(raw, "\r\n")
+    let i: u64 = 0u64
+    while i < lines.len() {
+        if lines[i].starts_with(prefix) {
+            return lines[i][prefix.len()..lines[i].len()].trim().clone()
+        }
+        i += 1u64
+    }
+    ""
+}
+
+test "v0.6 interrogate regressions (#10-#12, #14-#15, #18-#21, #23-#26)" {
+    // #10, #11, #14: WsHub worker cleanup, close_conn bypass, publish_frame validation, atomic connect
+    provide { std.sys.Poll.Test } {
+        let poller = std.sys.Poll.open()?
+        defer {
+            let _ = try std.sys.Poll.close(mut poller)
+        }
+        let w0 = poller.waker(std.sys.Token { raw: 10u64 })?
+        let hub = WsHub.new(WsConfig { max_conns: 4u64, max_rooms: 1u64, max_rooms_per_conn: 1u64, max_pending_per_conn: 2u64, ..WsConfig {} })
+        defer hub.release()
+        hub.register_worker(0u64, move w0)
+
+        let c0 = SseConnId { worker_id: 0u64, slot_idx: 0u64, gen: 1u64 }
+        // #14: atomic initial_rooms validation rejects invalid/over-cap without partial mutation
+        let bad_rooms: Vec<str> = ["", "r1", "r2"]
+        assert !hub.connect(c0, bad_rooms.view_of())
+        assert hub.conn_count() == 0u64 && hub.room_count() == 0u64
+
+        let good_rooms: Vec<str> = ["lobby"]
+        assert hub.connect(c0, good_rooms.view_of())
+        assert hub.publish_text("lobby", "m1") == 1u64
+        assert hub.publish_text("lobby", "m2") == 1u64
+        // #11: close_conn succeeds even when pending queue is at max_pending_per_conn
+        assert hub.close_conn(c0, 1008u16, "slow consumer")
+        let _ = hub.drain_worker(0u64)
+        let big_ping: Vec<u8> = Vec.filled<u8>(200u64, 65u8)
+        assert hub.publish_frame("lobby", .Ping, big_ping.view_of()) == 0u64
+        let bad_utf8: [u8] = [0xFFu8, 0xFEu8]
+        assert hub.publish_frame("lobby", .Text, bad_utf8) == 0u64
+
+        // #10: unregister_worker cleans conns, rooms, and blocks late connect
+        hub.unregister_worker(0u64)
+        assert hub.conn_count() == 0u64 && hub.room_count() == 0u64
+        assert hub.publish_text("lobby", "dead") == 0u64
+        let c1 = SseConnId { worker_id: 0u64, slot_idx: 1u64, gen: 1u64 }
+        assert !hub.connect(c1, good_rooms.view_of())
+    }
+
+    // #12, #15, #18, #19, #20, #21: Wire, WS upgrade, fast_statics, router, gzip, CORS preflight
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, HostHandler.None, AccessLogger.None } {
+        // #15: Wire parser rejects RFC 9110 CTL/DEL bytes in header values
+        let req_ctl = std.bytes.Bytes.with_capacity(128u64)
+        req_ctl.push_str("GET /ok HTTP/1.1\r\nHost: localhost\r\nX-Ctl: a")
+        req_ctl.push_byte(0x0Bu8)
+        req_ctl.push_byte(0x7Fu8)
+        req_ctl.push_str("b\r\n\r\n")
+        assert parse_wire_request(req_ctl.view_of(), 0u64, 65536u64) == .BadRequest
+
+        // #21a/b/c: request-target fragment/non-origin, huge Content-Length -> 413, HTTP/1.0 Connection
+        assert parse_wire_request("GET /users/42#frag HTTP/1.1\r\nHost: localhost\r\n\r\n", 0u64, 65536u64) == .BadRequest
+        assert parse_wire_request("GET not-a-path HTTP/1.1\r\nHost: localhost\r\n\r\n", 0u64, 65536u64) == .BadRequest
+        assert parse_wire_request("OPTIONS * HTTP/1.1\r\nHost: localhost\r\n\r\n", 0u64, 65536u64) is .Ready { .. }
+        assert parse_wire_request("POST /x HTTP/1.1\r\nHost: localhost\r\nContent-Length: 99999999999\r\n\r\n", 0u64, 65536u64) == .PayloadTooLarge
+        match parse_wire_request("GET /x HTTP/1.0\r\nConnection: x-foo\r\nConnection: keep-alive\r\n\r\n", 0u64, 65536u64) {
+            .Ready { req } => assert req.keep_alive
+            _ => assert false
+        }
+
+        // #21e: Accept-Encoding * higher q than gzip prefers identity
+        assert !accepts_gzip("gzip;q=0.5, *;q=0.8")
+
+        // #12 & #19: obs-text dup WS headers -> 400; .after sees final 400; 426 Upgrade Required
+        let app_ws = App.new()
+            .after { _ctx, mut res => res.add_header("X-After-Status", "${res.status}") }
+            .get("/ws") { _ => ws_upgrade(1u64) }
+        let obs_ws = std.bytes.Bytes.with_capacity(256u64)
+        obs_ws.push_str("GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: ")
+        obs_ws.push_byte(0xFFu8)
+        obs_ws.push_str("\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+        assert app_ws.handle_raw_bytes(obs_ws.view_of()).status == 400u16
+        let r_ws400 = app_ws.test_get("/ws")
+        assert r_ws400.status == 400u16 && r_ws400.raw.contains("X-After-Status: 400\r\n")
+        assert app_ws.handle_raw("GET /ws HTTP/1.0\r\nHost: localhost\r\nSec-WebSocket-Version: 8\r\n\r\n").status == 400u16
+        let r_ws426 = app_ws.handle_raw("GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 8\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+        assert r_ws426.raw.starts_with("HTTP/1.1 426 Upgrade Required\r\n")
+
+        // #20: fast_statics never shadows built-in /openapi.json or /docs
+        let app_oa = App.new()
+            .with_openapi(OpenApiConfig { title: "OA", version: "1.0.0", ..OpenApiConfig {} })
+            .static_text("/openapi.json", "shadowed")
+            .static_text("/docs", "shadowed")
+        assert app_oa.test_get("/openapi.json").body.contains("\"openapi\":\"3.1.0\"")
+        assert app_oa.test_get("/docs").body.contains("Scalar.createApiReference")
+
+        // #21d: dynamic trailing-slash routes match exact trailing slash
+        let app_ts = App.new()
+            .get("/users/:id/") { ctx => text("dyn:${ctx.param_or("id", "")}") }
+            .group("/orgs/:org") { move g =>
+                g.get("/") { ctx => text("org:${ctx.param_or("org", "")}") }
+            }
+        assert app_ts.test_get("/users/42/").body == "dyn:42"
+        assert app_ts.test_get("/users/42").status == 404u16
+        assert app_ts.test_get("/orgs/acme/").body == "org:acme"
+        assert app_ts.test_get("/orgs/acme").status == 404u16
+
+        // #18: CORS preflight runs rate limits, request-id, and .after without duplicating CORS headers
+        let app_cors = App.new()
+            .with_cors(CorsConfig { allow_origin: "https://example.com", allow_credentials: true, ..CorsConfig {} })
+            .with_request_id(RequestIdConfig {})
+            .with_rate_limit(RateLimitConfig { requests: 1u64, window_sec: 60u64, burst: 1u64, key_source: .Global })
+            .after { _ctx, mut res => res.add_header("X-After", "ran") }
+            .get("/items") { _ => text("ok") }
+        let sc_cors = CtxScratch.new()
+        let o1 = app_cors.handle_raw_with_scratch("OPTIONS /items HTTP/1.1\r\nHost: localhost\r\n\r\n", mut sc_cors)
+        let o2 = app_cors.handle_raw_with_scratch("OPTIONS /items HTTP/1.1\r\nHost: localhost\r\n\r\n", mut sc_cors)
+        assert o1.status == 204u16 && o1.raw.contains("X-After: ran\r\n") && o1.raw.contains("x-request-id:")
+        assert o2.status == 429u16
+
+        // #23: Cookie RFC 6265bis Domain/Path and duplicate Authorization rejection
+        assert Cookie.new("sid", "abc").domain("evil.com,foo@bar/baz").format().is_none()
+        assert Cookie.new("sid", "abc").path("/🚀").format().is_none()
+        assert Cookie.new("sid", "abc").domain("exämple.com").format().is_none()
+        assert Cookie.new("sid", "abc").domain(".sub.example.com").path("/app").format().is_some()
+
+        let app_auth = App.new()
+            .get("/auth") { ctx => text(ctx.bearer_token() ?? "none") }
+            .get("/basic") { ctx =>
+                match ctx.basic_auth() {
+                    .Some(c) => text("${c.user}:${c.pass}")
+                    .None => text("none")
+                }
+            }
+        assert app_auth.handle_raw("GET /auth HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer a\r\nAuthorization: Bearer b\r\n\r\n").body == "none"
+        assert app_auth.handle_raw("GET /basic HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic dXNlcjpwYXNz\r\nAuthorization: Basic YWRtaW46c2VjcmV0\r\n\r\n").body == "none"
+
+        // #25: RateLimit invalid header fallback, IPv6 case normalization, burst cap consistency, fail-closed key flood
+        let norm_rl = normalize_rate_limit_config(RateLimitConfig { key_source: .Header { name_lower: "bad header!" }, ..RateLimitConfig {} })
+        assert norm_rl.key_source is .ConnId
+        assert (extract_client_ip(["2001:DB8::1"], 1u64) ?? "") == "2001:db8::1"
+        let big_tbl = RateLimitTable.new(RateLimitConfig { requests: 1u64, window_sec: 1u64, burst: 10_000_000_000u64, ..RateLimitConfig {} })
+        let big_dec = big_tbl.check("k", 1_000_000_000u64)
+        assert big_dec.allowed && big_dec.limit == 4_000_000_001u64 && big_dec.remaining == 4_000_000_000u64
+        let flood_tbl = RateLimitTable.new(RateLimitConfig { requests: 1u64, window_sec: 60u64, burst: 1u64, max_keys: 4u64, ..RateLimitConfig {} })
+        let t0: u64 = 10_000_000_000u64
+        assert flood_tbl.check("victim", t0).allowed
+        assert !flood_tbl.check("victim", t0).allowed
+        assert flood_tbl.check("j1", t0).allowed && flood_tbl.check("j2", t0).allowed && flood_tbl.check("j3", t0).allowed
+        assert !flood_tbl.check("j4", t0).allowed
+        assert !flood_tbl.check("victim", t0).allowed
+
+        // #26: Multipart filename sanitization, field() skips file parts, strict tchar & DEL
+        assert sanitize_upload_filename("C:evil.exe").is_none()
+        assert sanitize_upload_filename("note.txt:hidden").is_none()
+        assert sanitize_upload_filename(".htaccess").is_none()
+        assert sanitize_upload_filename("   file.txt") == .Some("file.txt")
+        let mp_ct = "multipart/form-data; boundary=bnd"
+        let mp_bin = std.bytes.Bytes.new()
+        mp_bin.push_str("--bnd\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"a.bin\"\r\n\r\n")
+        mp_bin.push_byte(0xFFu8)
+        mp_bin.push_str("\r\n--bnd\r\nContent-Disposition: form-data; name=\"doc\"\r\n\r\nreal_field\r\n--bnd--\r\n")
+        match parse_multipart(.Some(mp_ct), mp_bin.view_of(), MultipartConfig {}) {
+            .Ok(form) => assert form.field("doc") == .Some("real_field")
+            .Err(_) => assert false
+        }
+        assert extract_multipart_boundary("multipart/form-data; foo bar=baz; boundary=abc").is_none()
+        let ct_del = std.bytes.Bytes.new()
+        ct_del.push_str("multipart/form-data; charset=\"a")
+        ct_del.push_byte(127u8)
+        ct_del.push_str("b\"; boundary=abc")
+        assert extract_multipart_boundary(ct_del.to_str() ?? "").is_none()
+
+        // #24: static_dir abs/dot roots, single Content-Type, multi If-None-Match, quoted '*', 413 before 304, gzip 200/304 ETag parity
+        std.sys.Fs.make_dir_all("/abs_reg_root")?
+        std.sys.write_text("/abs_reg_root/hello.txt", "hi")?
+        std.sys.Fs.make_dir_all("rel_reg_root")?
+        std.sys.write_text("rel_reg_root/hello.txt", "hi")?
+        let app_abs = App.new().static_dir("/assets", "/abs_reg_root")
+        assert app_abs.test_get("/assets/hello.txt").status == 200u16
+        let app_dot = App.new().static_dir("/assets", "./rel_reg_root")
+        assert app_dot.test_get("/assets/hello.txt").status == 200u16
+
+        let app_ct = App.new().get("/ct") { _ => text("hi").with_header("Content-Type", "application/json") }
+        let raw_ct = app_ct.handle_raw("GET /ct HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        assert !raw_ct.raw.contains("Content-Type: text/plain")
+        assert raw_ct.raw.contains("Content-Type: application/json\r\n")
+
+        let app_st = App.new().static_dir("/s", "rel_reg_root")
+        let et = reg_extract_header(app_st.test_get("/s/hello.txt").raw, "ETag:")
+        assert !et.is_empty()
+        assert app_st.handle_raw("GET /s/hello.txt HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: \"miss\"\r\nIf-None-Match: $et\r\n\r\n").status == 304u16
+        assert app_st.handle_raw("GET /s/hello.txt HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: \"foo,*,bar\"\r\n\r\n").status == 200u16
+
+        let app_cap = App.new()
+            .with_config(AppConfig { max_static_file_bytes: 1u64, ..AppConfig {} })
+            .static_dir("/s", "rel_reg_root")
+        assert app_cap.handle_raw("GET /s/hello.txt HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: *\r\n\r\n").status == 413u16
+
+        let rand_buf = std.bytes.Bytes.with_capacity(1200u64)
+        let st_rng: u64 = 0x123456789ABCDEF0u64
+        for _ in 0..1200 {
+            st_rng = reg_next_lcg(st_rng)
+            rand_buf.push_byte(((st_rng >> 56u64) & 255u64).to_u8())
+        }
+        std.sys.Fs.write("rel_reg_root/incomp.txt", std.bytes.Bytes.into_vec(move rand_buf))?
+        let app_gz = App.new().with_gzip().static_dir("/s", "rel_reg_root")
+        let g200 = app_gz.handle_raw("GET /s/incomp.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n")
+        let et200 = reg_extract_header(g200.raw, "ETag:")
+        assert g200.status == 200u16 && et200.starts_with("\"")
+        let g304 = app_gz.handle_raw("GET /s/incomp.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\nIf-None-Match: $et200\r\n\r\n")
+        let et304 = reg_extract_header(g304.raw, "ETag:")
+        assert g304.status == 304u16 && et304 == et200
     }
 }

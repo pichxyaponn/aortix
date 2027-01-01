@@ -85,7 +85,13 @@ pub fn normalize_rate_limit_config(cfg: RateLimitConfig) -> RateLimitConfig {
     let burst = if cfg.burst == 0u64 { reqs } else { cfg.burst }
     let max_k = if cfg.max_keys == 0u64 { 1u64 } else { cfg.max_keys }
     let src: ClientKeySource = match cfg.key_source {
-        .Header { name_lower } => .Header { name_lower: normalize_request_id_header(name_lower) }
+        .Header { name_lower } => {
+            if is_safe_header_name(name_lower) {
+                .Header { name_lower: normalize_request_id_header(name_lower) }
+            } else {
+                .ConnId
+            }
+        }
         .ForwardedFor { trusted_hops } => .ForwardedFor { trusted_hops: trusted_hops }
         .ConnId => .ConnId
         .Global => .Global
@@ -141,8 +147,8 @@ priv fn bound_rate_key(raw: str) -> str {
     raw[0u64..cut].clone()
 }
 
-priv fn evict_expired_or_lru(mut entries: Vec<RateBucket>, now_ns: u64) {
-    // First remove expired entries (tat_ns <= now_ns) so idle clients never evict active ones.
+priv fn evict_expired(mut entries: Vec<RateBucket>, now_ns: u64) {
+    // Only evict expired entries (tat_ns <= now_ns); active buckets are never evicted by key floods.
     let kept: Vec<RateBucket> = []
     let i: u64 = 0u64
     let removed_any = false
@@ -156,31 +162,7 @@ priv fn evict_expired_or_lru(mut entries: Vec<RateBucket>, now_ns: u64) {
     }
     if removed_any {
         entries = move kept
-        return
     }
-    // All entries active: evict least-recently-used key.
-    if entries.is_empty() {
-        return
-    }
-    let lru_idx: u64 = 0u64
-    let min_seq = entries[0u64].last_touch_seq
-    let k: u64 = 1u64
-    while k < entries.len() {
-        if entries[k].last_touch_seq < min_seq {
-            min_seq = entries[k].last_touch_seq
-            lru_idx = k
-        }
-        k += 1u64
-    }
-    let out: Vec<RateBucket> = []
-    let j: u64 = 0u64
-    while j < entries.len() {
-        if j != lru_idx {
-            out.push(entries[j].clone())
-        }
-        j += 1u64
-    }
-    entries = move out
 }
 
 // Generic Cell Rate Algorithm (GCRA) in exact integer nanoseconds.
@@ -194,6 +176,8 @@ pub fn RateLimitTable.check(mut tbl: RateLimitTable, raw_key: str, now_ns: u64) 
     let interval_ns = if emission == 0u64 { 1u64 } else { emission }
     let raw_delay = sat_mul_u64(interval_ns, cfg.burst - 1u64)
     let delay_tol_ns = if raw_delay > MAX_DELAY_TOL_NS { MAX_DELAY_TOL_NS } else { raw_delay }
+    let eff_limit = sat_add_u64(delay_tol_ns / interval_ns, 1u64)
+    let display_limit = if eff_limit < cfg.burst { eff_limit } else { cfg.burst }
 
     let rel_now = match tbl.epoch_ns {
         .Some(ep) => {
@@ -229,7 +213,7 @@ pub fn RateLimitTable.check(mut tbl: RateLimitTable, raw_key: str, now_ns: u64) 
         }
         return RateLimitDecision {
             allowed: false
-            limit: cfg.burst
+            limit: display_limit
             remaining: 0u64
             reset_after_sec: ceil_div_sec(ahead)
             retry_after_sec: if retry_sec == 0u64 { 1u64 } else { retry_sec }
@@ -242,7 +226,28 @@ pub fn RateLimitTable.check(mut tbl: RateLimitTable, raw_key: str, now_ns: u64) 
         tbl.entries[idx].last_touch_seq = seq
     } else {
         if tbl.entries.len() >= cfg.max_keys {
-            evict_expired_or_lru(mut tbl.entries, rel_now)
+            evict_expired(mut tbl.entries, rel_now)
+            if tbl.entries.len() >= cfg.max_keys {
+                let min_wait_ns: u64 = std.u64.MAX
+                let wi: u64 = 0u64
+                while wi < tbl.entries.len() {
+                    if tbl.entries[wi].tat_ns > rel_now {
+                        let w = tbl.entries[wi].tat_ns - rel_now
+                        if w < min_wait_ns {
+                            min_wait_ns = w
+                        }
+                    }
+                    wi += 1u64
+                }
+                let wait_sec = if min_wait_ns == std.u64.MAX { 1u64 } else { ceil_div_sec(min_wait_ns) }
+                return RateLimitDecision {
+                    allowed: false
+                    limit: display_limit
+                    remaining: 0u64
+                    reset_after_sec: if wait_sec == 0u64 { 1u64 } else { wait_sec }
+                    retry_after_sec: if wait_sec == 0u64 { 1u64 } else { wait_sec }
+                }
+            }
         }
         let (_, insert_at) = find_rate_bucket(tbl.entries.view_of(), key)
         let next_entries = Vec.with_capacity<RateBucket>(tbl.entries.len() + 1u64)
@@ -272,8 +277,8 @@ pub fn RateLimitTable.check(mut tbl: RateLimitTable, raw_key: str, now_ns: u64) 
     }
     RateLimitDecision {
         allowed: true
-        limit: cfg.burst
-        remaining: if rem > cfg.burst { cfg.burst } else { rem }
+        limit: display_limit
+        remaining: if rem > display_limit { display_limit } else { rem }
         reset_after_sec: ceil_div_sec(new_ahead)
         retry_after_sec: 0u64
     }

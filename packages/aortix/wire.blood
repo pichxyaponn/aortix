@@ -171,25 +171,40 @@ priv fn decode_method(data: [u8], start: u64, end: u64) -> Method {
     .Other
 }
 
+@derive(Copy, std.Eq)
+priv enum DecimalCl {
+    Ok { v: u64 }
+    TooLarge
+    Bad
+}
+
 @inline(never)
-priv fn parse_decimal_u64(data: [u8], start: u64, end: u64) -> Option<u64> {
+priv fn parse_decimal_u64(data: [u8], start: u64, end: u64) -> DecimalCl {
     if start >= end {
-        return .None
+        return .Bad
     }
     let acc: u64 = 0u64
+    let overflowed = false
     let i = start
     while i < end {
         let b = data[i]
         if b < 48u8 || b > 57u8 {
-            return .None
+            return .Bad
         }
-        if acc > 1_000_000_000u64 {
-            return .None
+        let d = (b - 48u8).to_u64()
+        if !overflowed {
+            if acc > 1_844_674_407_370_955_160u64 {
+                overflowed = true
+            } else {
+                acc = acc * 10u64 + d
+            }
         }
-        acc = acc * 10u64 + (b - 48u8).to_u64()
         i += 1u64
     }
-    .Some(acc)
+    if overflowed {
+        return .TooLarge
+    }
+    .Ok { v: acc }
 }
 
 @derive(Copy, std.Eq)
@@ -482,10 +497,11 @@ pub fn decode_chunked_into(chunked_wire: [u8], mut out: std.bytes.Bytes) {
 }
 
 @inline(never)
-priv fn scan_connection_tokens(data: [u8], start: u64, end: u64, current_ka: bool) -> bool {
+priv fn scan_connection_tokens(data: [u8], start: u64, end: u64) -> (bool, bool) {
     let close_val: [u8] = "close"
     let ka_val: [u8] = "keep-alive"
-    let ka = current_ka
+    let saw_close = false
+    let saw_ka = false
     let i = start
     while i < end {
         while i < end && (data[i] == 32u8 || data[i] == 9u8 || data[i] == 44u8) {
@@ -500,16 +516,15 @@ priv fn scan_connection_tokens(data: [u8], start: u64, end: u64, current_ka: boo
             tok_end -= 1u64
         }
         if eq_ignore_ascii_case(data, tok_start, tok_end, close_val) {
-            return false
-        }
-        if eq_ignore_ascii_case(data, tok_start, tok_end, ka_val) {
-            ka = true
+            saw_close = true
+        } else if eq_ignore_ascii_case(data, tok_start, tok_end, ka_val) {
+            saw_ka = true
         }
         if i < end && data[i] == 44u8 {
             i += 1u64
         }
     }
-    ka
+    (saw_close, saw_ka)
 }
 
 @overflow(wrap)
@@ -559,7 +574,7 @@ pub fn parse_wire_request(data: [u8], start: u64, max_body: u64) -> WireParse {
     let qmark: u64 = len
     while i < len && data[i] != 32u8 {
         let b = data[i]
-        if b < 33u8 || b > 126u8 {
+        if b < 33u8 || b > 126u8 || b == 35u8 {
             return .BadRequest
         }
         if b == 63u8 && qmark == len {
@@ -574,6 +589,11 @@ pub fn parse_wire_request(data: [u8], start: u64, max_body: u64) -> WireParse {
         return .BadRequest
     }
     let target_end = i
+    if data[target_start] != 47u8 {
+        if !(method == .Options && target_end == target_start + 1u64 && data[target_start] == 42u8) {
+            return .BadRequest
+        }
+    }
     let path_span = if qmark < target_end {
         Span { start: target_start, end: qmark }
     } else {
@@ -615,6 +635,7 @@ pub fn parse_wire_request(data: [u8], start: u64, max_body: u64) -> WireParse {
     let headers_start = i
     let has_host = false
     let has_cl = false
+    let cl_too_large = false
     let has_te = false
     let seen_close = false
     let content_length: u64 = 0u64
@@ -659,7 +680,7 @@ pub fn parse_wire_request(data: [u8], start: u64, max_body: u64) -> WireParse {
                     .HeaderFieldsTooLarge => { return .HeaderFieldsTooLarge }
                 }
             }
-            if content_length > max_body {
+            if cl_too_large || content_length > max_body {
                 return .PayloadTooLarge
             }
             if body_start + content_length > len {
@@ -703,7 +724,7 @@ pub fn parse_wire_request(data: [u8], start: u64, max_body: u64) -> WireParse {
         let val_start = i
         while i < len && data[i] != 13u8 {
             let b = data[i]
-            if b == 10u8 || b == 0u8 {
+            if (b < 32u8 && b != 9u8) || b == 127u8 {
                 return .BadRequest
             }
             i += 1u64
@@ -739,11 +760,11 @@ pub fn parse_wire_request(data: [u8], start: u64, max_body: u64) -> WireParse {
             }
             has_host = true
         } else if name_len == 10u64 && eq_ignore_ascii_case(data, name_start, name_end, "connection") {
-            let next_ka = scan_connection_tokens(data, val_start, val_end, keep_alive)
-            if !next_ka {
+            let (hdr_close, hdr_ka) = scan_connection_tokens(data, val_start, val_end)
+            if hdr_close {
                 seen_close = true
                 keep_alive = false
-            } else if !seen_close {
+            } else if hdr_ka && !seen_close {
                 keep_alive = true
             }
         } else if name_len == 14u64 && eq_ignore_ascii_case(data, name_start, name_end, "content-length") {
@@ -751,14 +772,21 @@ pub fn parse_wire_request(data: [u8], start: u64, max_body: u64) -> WireParse {
                 return .BadRequest
             }
             match parse_decimal_u64(data, val_start, val_end) {
-                .Some(v) => {
-                    if has_cl && v != content_length {
+                .Ok { v } => {
+                    if cl_too_large || (has_cl && v != content_length) {
                         return .BadRequest
                     }
                     has_cl = true
                     content_length = v
                 }
-                .None => {
+                .TooLarge => {
+                    if has_cl {
+                        return .BadRequest
+                    }
+                    has_cl = true
+                    cl_too_large = true
+                }
+                .Bad => {
                     return .BadRequest
                 }
             }
@@ -1138,6 +1166,7 @@ pub fn reason_phrase(status: u16) -> str {
         413u16 => "Payload Too Large"
         416u16 => "Range Not Satisfiable"
         422u16 => "Unprocessable Entity"
+        426u16 => "Upgrade Required"
         429u16 => "Too Many Requests"
         431u16 => "Request Header Fields Too Large"
         500u16 => "Internal Server Error"

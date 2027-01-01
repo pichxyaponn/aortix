@@ -1369,8 +1369,53 @@ def main() -> None:
             finally:
                 s_big.close()
 
-            pw1.terminate()
-            assert pw1.wait(timeout=3.0) == 0
+            # v0.6 regression: TCP SHUT_WR after WS Text / Ping flushes reply before close
+            s_hc, _, b_hc, _ = ws_connect(18521, "/ws/echo")
+            try:
+                assert ws_recv_frame(s_hc, b_hc) == (True, 1, b"ready:echo")
+                s_hc.sendall(ws_mask_frame(1, b"half-close-msg"))
+                s_hc.shutdown(socket.SHUT_WR)
+                assert ws_recv_frame(s_hc, b_hc) == (True, 1, b"echo:half-close-msg")
+            finally:
+                s_hc.close()
+
+            s_hp, _, b_hp, _ = ws_connect(18521, "/ws/echo")
+            try:
+                assert ws_recv_frame(s_hp, b_hp) == (True, 1, b"ready:echo")
+                s_hp.sendall(ws_mask_frame(9, b"hc-ping"))
+                s_hp.shutdown(socket.SHUT_WR)
+                assert ws_recv_frame(s_hp, b_hp) == (True, 10, b"hc-ping")
+            finally:
+                s_hp.close()
+
+            # v0.6 regression: partial HTTP WS upgrade completed after SIGTERM immediately receives 1001 Going Away and exits fast
+            s_part = socket.create_connection(("127.0.0.1", 18521), timeout=2.0)
+            s_part.settimeout(2.5)
+            try:
+                s_part.sendall(b"GET /ws/echo HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+                time.sleep(0.08)
+                t_part = time.time()
+                pw1.terminate()
+                time.sleep(0.08)
+                s_part.sendall(
+                    b"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                    b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+                )
+                pbuf = bytearray()
+                while b"\r\n\r\n" not in pbuf:
+                    ch = s_part.recv(4096)
+                    assert ch, f"EOF during post-SIGTERM WS upgrade: {pbuf!r}"
+                    pbuf.extend(ch)
+                hdr_end = pbuf.index(b"\r\n\r\n") + 4
+                assert bytes(pbuf[:hdr_end]).startswith(b"HTTP/1.1 101 Switching Protocols\r\n"), pbuf[:hdr_end]
+                del pbuf[:hdr_end]
+                assert ws_recv_frame(s_part, pbuf) == (True, 1, b"ready:echo")
+                fin_p, op_p, pl_p = ws_recv_frame(s_part, pbuf)
+                assert fin_p and op_p == 8 and struct.unpack("!H", pl_p[:2])[0] == 1001, (fin_p, op_p, pl_p)
+                assert pw1.wait(timeout=3.0) == 0
+                assert time.time() - t_part < 2.0
+            finally:
+                s_part.close()
         finally:
             stop_aortix(pw1)
 

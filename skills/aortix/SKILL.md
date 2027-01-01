@@ -10,7 +10,7 @@ Fast, zero-dependency, contract-first HTTP/1.1 web framework for Blood (`0.0.30`
 ## Install
 
 ```sh
-blood pkg add github:pichxyaponn/aortix@v0.5.3 --path packages/aortix --caps Clock,Fs,Net,Process,Scheduler,Stdio
+blood pkg add github:pichxyaponn/aortix@v0.6.0 --path packages/aortix --caps Clock,Fs,Net,Process,Scheduler,Stdio
 ```
 
 Or in `package.blood` (no `grants:` block needed):
@@ -24,7 +24,7 @@ Package {
     deps: [
         Dep {
             name: "aortix"
-            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.5.3", path: "packages/aortix" }
+            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.6.0", path: "packages/aortix" }
             caps: [.Clock, .Fs, .Net, .Process, .Scheduler, .Stdio]
         }
     ]
@@ -51,22 +51,20 @@ Package {
 ```blood
 namespace my_app
 
-@derive(std.Json)
+@derive(std.Json, aortix.ToSchema)
+@aortix.ToSchema(strict: true)
 struct CreateItem {
+    @aortix.ToSchema(min_len: 1, max_len: 200)
     pub title: str
 }
 
 priv fn build_app() -> aortix.App<()> {
-    let create_schema = aortix.Schema.object()
-        .prop("title", aortix.Schema.string().min_len(1u64).max_len(200u64))
-        .strict()
-
     aortix.App.new()
         .with_access_log()
         .with_security_headers()
         .with_request_id(aortix.RequestIdConfig {})
         .with_openapi(aortix.OpenApiConfig { title: "My API", version: "0.1.0", ..aortix.OpenApiConfig {} })
-        .with_schema("CreateItem", move create_schema)
+        .with_model(aortix.model<CreateItem>())
         .static_text("/health", "ok")
         .group("/api/v1") { move g =>
             g.with_rate_limit(aortix.RateLimitConfig { requests: 120u64, window_sec: 60u64, burst: 30u64, ..aortix.RateLimitConfig {} })
@@ -78,8 +76,8 @@ priv fn build_app() -> aortix.App<()> {
                 }
                 .doc(
                     aortix.RouteDoc.new("Create item")
-                        .with_body(aortix.Schema.ref_name("CreateItem"))
-                        .with_response(201u16, "Created", aortix.Schema.ref_name("CreateItem"))
+                        .with_body_ref<CreateItem>()
+                        .with_response_ref<CreateItem>(201u16, "Created")
                 )
         }
 }

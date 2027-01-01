@@ -334,6 +334,12 @@ pub fn App.with_schema<S>(move app: App<S>, name: str, move schema: Schema) -> A
     app
 }
 
+pub fn App.with_model<S>(move app: App<S>, move m: NamedSchema) -> App<S> {
+    upsert_named_schema(mut app.named_schemas, m.name, move m.schema)
+    app.compiled = false
+    app
+}
+
 pub fn App.with_api_key_auth<S>(move app: App<S>, name: str, header_name: str) -> App<S> {
     upsert_security_scheme(mut app.security_schemes, SecurityScheme {
         name: name.clone()
@@ -887,7 +893,7 @@ pub fn App.compile<S>(mut app: App<S>) {
         app.static_gzips.push(move st_gz)
         let pb: [u8] = sp.path
         let pspan = Span { start: 0u64, end: pb.len() }
-        if allow_fast_global && is_exact_path(sp.path) && !any_hook_matches_bytes(app, pb, pspan) {
+        if allow_fast_global && is_exact_path(sp.path) && openapi_builtin_at(app, pb, pspan) == 0u8 && !any_hook_matches_bytes(app, pb, pspan) {
             let is_winner = match app.router.lookup(.Get, pb, pspan, mut tmp_params) {
                 .Matched { route_id, head_fallback } => {
                     if head_fallback {
@@ -1016,11 +1022,13 @@ priv fn write_405(
 
 priv fn apply_cors_headers(cors: Option<CorsConfig>, mut res: Res) {
     if cors is .Some(cfg) {
-        res.add_header("Access-Control-Allow-Origin", cfg.allow_origin)
+        if !res_has_header_ci(res.headers.view_of(), "access-control-allow-origin") {
+            res.add_header("Access-Control-Allow-Origin", cfg.allow_origin)
+        }
         if cfg.allow_origin != "*" {
             ensure_vary_token(mut res, "Origin", "origin")
         }
-        if cfg.allow_credentials {
+        if cfg.allow_credentials && !res_has_header_ci(res.headers.view_of(), "access-control-allow-credentials") {
             res.add_header("Access-Control-Allow-Credentials", "true")
         }
     }
@@ -1042,7 +1050,7 @@ priv fn build_cors_preflight(cfg: CorsConfig) -> Res {
 }
 
 priv fn resolve_static_dir_res(root_dir: str, rel_raw: str) -> Res {
-    if !is_safe_file_path(root_dir) {
+    if !is_safe_root_dir(root_dir) {
         return forbidden("Forbidden")
     }
     let .Some(rel) = try_url_decode_path(rel_raw) else {
@@ -1232,6 +1240,7 @@ priv fn write_res_wire_streaming(
 priv fn resolve_ctx_file_body<S>(
     ctx: Ctx<S>,
     max_file_bytes: u64,
+    gzip_check: Option<CompressionConfig>,
     mut res: Res,
 ) -> File304Hint needs { std.sys.Fs } {
     // RFC 9110 §5.3: multiple Range lines equal a multi-range request (fall back to 200 OK);
@@ -1254,53 +1263,81 @@ priv fn resolve_ctx_file_body<S>(
     } else {
         .None
     }
-    resolve_file_body_full_hint(
+    let inm_lines = ctx.headers_all_opt("if-none-match")
+    let ok_gz = if gzip_check.is_some() {
+        let hb = ctx.headers_view()
+        !hb.is_empty() && accepts_gzip_in_headers(hb, Span { start: 0u64, end: hb.len() })
+    } else {
+        false
+    }
+    resolve_file_body_multi_hint(
         mut res,
         max_file_bytes,
         ctx.method,
-        ctx.header("if-none-match"),
+        inm_lines.view_of(),
         eff_range,
         eff_if_range,
+        gzip_check,
+        ok_gz,
     )
 }
 
 @inline(never)
-priv fn resolve_ws_upgrade<S>(
+priv fn prevalidate_ws_upgrade<S>(
     ctx: Ctx<S>,
     is_http11: bool,
     is_head: bool,
-    server_name: str,
-    d29: [u8],
     mut res: Res,
-    mut ctx_scratch: CtxScratch,
-) -> bool {
-    let ws_spec_opt: Option<WsSpec> = match res.body {
-        .Ws { spec } => .Some(spec.clone_spec())
-        _ => .None
-    }
-    let .Some(spec) = ws_spec_opt else {
-        return false
+) -> Option<str> {
+    if !(res.body is .Ws { .. }) {
+        return .None
     }
     if res.status != 101u16 {
         res.body = .Text { text: "" }
         res.content_type = "text/plain"
-        return false
+        return .None
     }
     if is_head {
         res.status = 400u16
         res.content_type = "text/plain"
         res.body = .Text { text: "WebSocket upgrade requires GET" }
-        return false
+        return .None
     }
     let upg_all = ctx.headers_all("upgrade")
     let conn_all = ctx.headers_all("connection")
-    let ver_all = ctx.headers_all("sec-websocket-version")
-    let key_all = ctx.headers_all("sec-websocket-key")
-    if ver_all.len() > 1u64 || key_all.len() > 1u64 {
+    let ver_opts = ctx.headers_all_opt("sec-websocket-version")
+    let key_opts = ctx.headers_all_opt("sec-websocket-key")
+    if ver_opts.len() > 1u64 || key_opts.len() > 1u64 {
         res.status = 400u16
         res.content_type = "text/plain"
         res.body = .Text { text: "duplicate WebSocket handshake header" }
-        return false
+        return .None
+    }
+    let ver_hdr: Option<str> = if ver_opts.is_empty() {
+        .None
+    } else {
+        match ver_opts[0u64] {
+            .Some(v) => .Some(v.clone())
+            .None => {
+                res.status = 400u16
+                res.content_type = "text/plain"
+                res.body = .Text { text: "invalid Sec-WebSocket-Version header" }
+                return .None
+            }
+        }
+    }
+    let key_hdr: Option<str> = if key_opts.is_empty() {
+        .None
+    } else {
+        match key_opts[0u64] {
+            .Some(v) => .Some(v.clone())
+            .None => {
+                res.status = 400u16
+                res.content_type = "text/plain"
+                res.body = .Text { text: "invalid Sec-WebSocket-Key header" }
+                return .None
+            }
+        }
     }
     let upg_joined = if upg_all.is_empty() {
         Option.None<str>
@@ -1326,8 +1363,6 @@ priv fn resolve_ws_upgrade<S>(
         }
         Option.Some(jb.to_str() ?? "")
     }
-    let ver_hdr: Option<str> = if ver_all.is_empty() { .None } else { .Some(ver_all[0u64].clone()) }
-    let key_hdr: Option<str> = if key_all.is_empty() { .None } else { .Some(key_all[0u64].clone()) }
     match ws_validate_handshake(
         ctx.method,
         is_http11,
@@ -1336,32 +1371,9 @@ priv fn resolve_ws_upgrade<S>(
         ver_hdr,
         key_hdr,
     ) {
-        .Ok(accept_key) => {
-            if !res.sse_publishes.is_empty() {
-                let pubs = std.mem.replace(mut res.sse_publishes, [])
-                let pi: u64 = 0u64
-                while pi < pubs.len() {
-                    ctx_scratch.pending_publishes.push(pubs[pi].clone())
-                    pi += 1u64
-                }
-            }
-            let head = std.bytes.Bytes.with_capacity(256u64)
-            write_ws_upgrade_101(mut head, accept_key, spec.subprotocol, res.headers.view_of(), server_name, d29)
-            let reject = std.bytes.Bytes.with_capacity(256u64)
-            write_sse_reject_503(mut reject, res, server_name, d29)
-            ctx_scratch.pending_stream = .Some(.Ws {
-                head_bytes: move head
-                reject_bytes: move reject
-                spec: move spec
-            })
-            true
-        }
+        .Ok(accept_key) => .Some(accept_key)
         .Err(msg) => {
-            let bad_ver = match ver_hdr {
-                .Some(v) => v.trim() != "13"
-                .None => false
-            }
-            if bad_ver {
+            if msg == "unsupported Sec-WebSocket-Version (expected 13)" {
                 res.status = 426u16
                 res.add_header("Sec-WebSocket-Version", "13")
             } else {
@@ -1369,9 +1381,49 @@ priv fn resolve_ws_upgrade<S>(
             }
             res.content_type = "text/plain"
             res.body = .Text { text: msg }
-            false
+            .None
         }
     }
+}
+
+@inline(never)
+priv fn finalize_ws_upgrade(
+    accept_key: str,
+    server_name: str,
+    d29: [u8],
+    mut res: Res,
+    mut ctx_scratch: CtxScratch,
+) -> bool {
+    let spec_opt: Option<WsSpec> = match res.body {
+        .Ws { spec } => .Some(spec.clone_spec())
+        _ => .None
+    }
+    let .Some(spec) = spec_opt else {
+        return false
+    }
+    if res.status != 101u16 {
+        res.body = .Text { text: "" }
+        res.content_type = "text/plain"
+        return false
+    }
+    if !res.sse_publishes.is_empty() {
+        let pubs = std.mem.replace(mut res.sse_publishes, [])
+        let pi: u64 = 0u64
+        while pi < pubs.len() {
+            ctx_scratch.pending_publishes.push(pubs[pi].clone())
+            pi += 1u64
+        }
+    }
+    let head = std.bytes.Bytes.with_capacity(256u64)
+    write_ws_upgrade_101(mut head, accept_key, spec.subprotocol, res.headers.view_of(), server_name, d29)
+    let reject = std.bytes.Bytes.with_capacity(256u64)
+    write_sse_reject_503(mut reject, res, server_name, d29)
+    ctx_scratch.pending_stream = .Some(.Ws {
+        head_bytes: move head
+        reject_bytes: move reject
+        spec: move spec
+    })
+    true
 }
 
 priv fn finish_res<S>(
@@ -1386,10 +1438,11 @@ priv fn finish_res<S>(
     mut out: std.bytes.Bytes,
 ) needs { std.sys.Fs, AccessLogger } {
     let file_304 = if res.is_file() {
-        resolve_ctx_file_body(ctx, app.config.max_static_file_bytes, mut res)
+        resolve_ctx_file_body(ctx, app.config.max_static_file_bytes, app.compression, mut res)
     } else {
         File304Hint {}
     }
+    let ws_accept = prevalidate_ws_upgrade(ctx, is_http11, is_head, mut res)
     let ai: u64 = 0u64
     while ai < app.after_hooks.len() {
         let entry = app.after_hooks[ai]
@@ -1418,7 +1471,11 @@ priv fn finish_res<S>(
         apply_gzip_compression_resolved(ccfg, ok_gz, file_304, mut res, mut ctx_scratch)
     }
     if res.needs_slow_finish() {
-        let ws_pending = resolve_ws_upgrade(ctx, is_http11, is_head, app.config.server_name, d29, mut res, mut ctx_scratch)
+        let ws_pending = if ws_accept is .Some(ak) {
+            finalize_ws_upgrade(ak, app.config.server_name, d29, mut res, mut ctx_scratch)
+        } else {
+            false
+        }
         if !ws_pending {
             write_res_wire_streaming(
                 mut res,
@@ -1502,9 +1559,9 @@ priv fn ensure_rate_tables<S>(app: App<S>, mut ctx_scratch: CtxScratch) {
     }
 }
 
-priv fn run_before<S>(
+priv fn run_rate_limits<S>(
     app: App<S>,
-    mut ctx: Ctx<S>,
+    ctx: Ctx<S>,
     d29: [u8],
     keep_alive: bool,
     is_head: bool,
@@ -1544,6 +1601,41 @@ priv fn run_before<S>(
             }
             ri += 1u64
         }
+    }
+    false
+}
+
+priv fn finish_cors_preflight<S: std.Clone + std.Storable>(
+    app: App<S>,
+    cfg: CorsConfig,
+    req: WireRequest,
+    raw: [u8],
+    d29: [u8],
+    started_ns: u64,
+    mut ctx_scratch: CtxScratch,
+    mut out: std.bytes.Bytes,
+) needs { std.sys.Fs, AccessLogger, RateLimitStore } {
+    let empty_params: Vec<ParamSpan> = []
+    let ctx = prepare_cold_ctx(app, req, raw, empty_params.view_of(), started_ns, ctx_scratch.conn_id)
+    if run_rate_limits(app, ctx, d29, req.keep_alive, false, req.is_http11, mut ctx_scratch, mut out) {
+        return
+    }
+    let res = build_cors_preflight(cfg)
+    finish_res(app, ctx, mut res, d29, req.keep_alive, false, req.is_http11, mut ctx_scratch, mut out)
+}
+
+priv fn run_before<S>(
+    app: App<S>,
+    mut ctx: Ctx<S>,
+    d29: [u8],
+    keep_alive: bool,
+    is_head: bool,
+    is_http11: bool,
+    mut ctx_scratch: CtxScratch,
+    mut out: std.bytes.Bytes,
+) -> bool needs { std.sys.Fs, AccessLogger, RateLimitStore } {
+    if run_rate_limits(app, ctx, d29, keep_alive, is_head, is_http11, mut ctx_scratch, mut out) {
+        return true
     }
     let bi: u64 = 0u64
     while bi < app.before_hooks.len() {
@@ -1662,10 +1754,12 @@ priv fn finish_dynamic_special<S>(
     let keep_alive = req.keep_alive
     let is_http11 = req.is_http11
     if res.is_file() {
-        let _ = resolve_ctx_file_body(ctx, app.config.max_static_file_bytes, mut res)
+        let _ = resolve_ctx_file_body(ctx, app.config.max_static_file_bytes, app.compression, mut res)
     }
-    if resolve_ws_upgrade(ctx, is_http11, is_head, app.config.server_name, d29, mut res, mut ctx_scratch) {
-        return
+    if prevalidate_ws_upgrade(ctx, is_http11, is_head, mut res) is .Some(ak) {
+        if finalize_ws_upgrade(ak, app.config.server_name, d29, mut res, mut ctx_scratch) {
+            return
+        }
     }
     write_res_wire_streaming(
         mut res,
@@ -1768,11 +1862,7 @@ priv fn try_dispatch_openapi_builtin<S: std.Clone + std.Storable>(
     if req.method != .Get && !is_head {
         if req.method == .Options {
             if app.cors is .Some(cfg) {
-                let res = build_cors_preflight(cfg)
-                if !app.default_headers.is_empty() {
-                    apply_default_headers(app.default_headers.view_of(), mut res)
-                }
-                write_res_wire(mut out, res, app.config.server_name, d29, req.keep_alive, false)
+                finish_cors_preflight(app, cfg, req, raw, d29, started_ns, mut ctx_scratch, mut out)
                 return true
             }
         }
@@ -2265,11 +2355,7 @@ pub fn App.dispatch_cold<S: std.Clone + std.Storable>(
         .MethodNotAllowed { allow_mask } => {
             if req.method == .Options {
                 if app.cors is .Some(cfg) {
-                    let res = build_cors_preflight(cfg)
-                    if !app.default_headers.is_empty() {
-                        apply_default_headers(app.default_headers.view_of(), mut res)
-                    }
-                    write_res_wire(mut out, res, app.config.server_name, d29, req.keep_alive, false)
+                    finish_cors_preflight(app, cfg, req, raw, d29, started_ns, mut ctx_scratch, mut out)
                     return
                 }
             }
@@ -2287,11 +2373,7 @@ pub fn App.dispatch_cold<S: std.Clone + std.Storable>(
         .NotFound => {
             if req.method == .Options {
                 if app.cors is .Some(cfg) {
-                    let res = build_cors_preflight(cfg)
-                    if !app.default_headers.is_empty() {
-                        apply_default_headers(app.default_headers.view_of(), mut res)
-                    }
-                    write_res_wire(mut out, res, app.config.server_name, d29, req.keep_alive, false)
+                    finish_cors_preflight(app, cfg, req, raw, d29, started_ns, mut ctx_scratch, mut out)
                     return
                 }
             }

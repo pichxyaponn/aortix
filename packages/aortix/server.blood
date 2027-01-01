@@ -36,6 +36,7 @@ struct ConnSlot {
     close_after_write: bool
     shutdown_pending: bool
     last_active_sec: i64
+    ws_last_ping_sec: i64
     req_start_sec: i64
     stream_chunked: bool
     stream_close_after: bool
@@ -63,6 +64,7 @@ priv fn new_conn_slot(fd_raw: i32, now_sec: i64) -> ConnSlot {
         close_after_write: false
         shutdown_pending: false
         last_active_sec: now_sec
+        ws_last_ping_sec: now_sec
         req_start_sec: 0i64
         stream_chunked: false
         stream_close_after: false
@@ -173,6 +175,7 @@ priv fn close_slot(
     conns[slot_idx].peer_eof = false
     conns[slot_idx].close_after_write = false
     conns[slot_idx].last_active_sec = 0i64
+    conns[slot_idx].ws_last_ping_sec = 0i64
     conns[slot_idx].req_start_sec = 0i64
     conns[slot_idx].stream_chunked = false
     conns[slot_idx].stream_close_after = false
@@ -404,7 +407,9 @@ priv fn sweep_timeouts<S>(
                     if idle_timeout_sec > 0i64 && (now_sec - conns[i].last_active_sec) >= idle_timeout_sec {
                         close_slot(mut poller, mut conns, mut fds, mut free_slots, i, hubs, worker_id, mut scratch_read)
                     }
-                } else if ws_ping_sec > 0i64 && (now_sec - conns[i].last_active_sec) >= ws_ping_sec {
+                } else if idle_timeout_sec > 0i64 && (now_sec - conns[i].last_active_sec) >= idle_timeout_sec {
+                    finish_ws_slot_gracefully(mut poller, mut conns, mut fds, mut free_slots, i, 1000u16, "idle timeout", max_write, now_sec, hubs, worker_id, mut scratch_read)
+                } else if ws_ping_sec > 0i64 && (now_sec - conns[i].ws_last_ping_sec) >= ws_ping_sec {
                     compact_slot_write_buf(mut conns, i, 4u64)
                     let unsent = conns[i].write_buf.len() - conns[i].write_pos
                     if unsent + 4u64 > max_ws_write {
@@ -412,11 +417,9 @@ priv fn sweep_timeouts<S>(
                     } else {
                         let empty_ping: Vec<u8> = []
                         ws_write_server_frame(mut conns[i].write_buf, .Ping, empty_ping.view_of())
-                        conns[i].last_active_sec = now_sec
+                        conns[i].ws_last_ping_sec = now_sec
                         flush_slot(mut poller, mut conns, mut fds, mut free_slots, i, max_write, now_sec, hubs, worker_id, mut scratch_read)
                     }
-                } else if idle_timeout_sec > 0i64 && (now_sec - conns[i].last_active_sec) >= idle_timeout_sec {
-                    finish_ws_slot_gracefully(mut poller, mut conns, mut fds, mut free_slots, i, 1000u16, "idle timeout", max_write, now_sec, hubs, worker_id, mut scratch_read)
                 }
             } else if conns[i].mode == .Stream {
                 if idle_timeout_sec > 0i64 && (now_sec - conns[i].last_active_sec) >= idle_timeout_sec {
@@ -514,6 +517,7 @@ priv fn register_new_fd(
         conns[idx].close_after_write = false
         conns[idx].shutdown_pending = false
         conns[idx].last_active_sec = now_sec
+        conns[idx].ws_last_ping_sec = now_sec
         conns[idx].req_start_sec = 0i64
         conns[idx].stream_chunked = false
         conns[idx].stream_close_after = false
@@ -598,7 +602,7 @@ priv fn try_send_slot(
         return false
     }
 
-    if sent_any {
+    if sent_any && conns[slot_idx].mode != .Ws {
         conns[slot_idx].last_active_sec = now_sec
     }
 
@@ -1041,6 +1045,7 @@ priv fn process_ws_read_buf(
                     slot_idx: slot_idx
                     gen: conns[slot_idx].gen
                 }
+                let unsent_before = conns[slot_idx].write_buf.len() - conns[slot_idx].write_pos
                 let action = WsHandler.on_message(WsConn { id: cid, tag: tag, meta: move meta }, frame)
                 let wbuf = std.mem.replace(mut conns[slot_idx].write_buf, std.bytes.Bytes.new())
                 let close_req = apply_ws_action_into(action, cid, hubs.ws, mut wbuf, 0u64)
@@ -1051,8 +1056,20 @@ priv fn process_ws_read_buf(
                 }
                 let unsent = conns[slot_idx].write_buf.len() - conns[slot_idx].write_pos
                 if unsent > max_ws_write {
-                    close_slot(mut poller, mut conns, mut fds, mut free_slots, slot_idx, hubs, worker_id, mut scratch_read)
-                    return
+                    if unsent_before == 0u64 {
+                        // Healthy connection sending a single valid large frame: flush directly before checking cap.
+                        if !try_send_slot(mut poller, mut conns, mut fds, mut free_slots, slot_idx, now_sec, hubs, worker_id, mut scratch_read) {
+                            return
+                        }
+                        let rem_unsent = conns[slot_idx].write_buf.len() - conns[slot_idx].write_pos
+                        if rem_unsent > max_ws_write {
+                            close_slot(mut poller, mut conns, mut fds, mut free_slots, slot_idx, hubs, worker_id, mut scratch_read)
+                            return
+                        }
+                    } else {
+                        close_slot(mut poller, mut conns, mut fds, mut free_slots, slot_idx, hubs, worker_id, mut scratch_read)
+                        return
+                    }
                 }
             }
         }
@@ -1062,8 +1079,12 @@ priv fn process_ws_read_buf(
         return
     }
     if conns[slot_idx].peer_eof && !conns[slot_idx].close_after_write {
-        close_slot(mut poller, mut conns, mut fds, mut free_slots, slot_idx, hubs, worker_id, mut scratch_read)
-        return
+        if conns[slot_idx].write_pos < conns[slot_idx].write_buf.len() {
+            conns[slot_idx].close_after_write = true
+        } else {
+            close_slot(mut poller, mut conns, mut fds, mut free_slots, slot_idx, hubs, worker_id, mut scratch_read)
+            return
+        }
     }
     flush_slot(mut poller, mut conns, mut fds, mut free_slots, slot_idx, max_write, now_sec, hubs, worker_id, mut scratch_read)
 }
@@ -1181,11 +1202,20 @@ priv fn drain_ws_deliveries<S>(
                     ws_write_server_frame(mut frame_buf, opcode, payload.view_of())
                     compact_slot_write_buf(mut conns, sid, frame_buf.len())
                     let unsent = conns[sid].write_buf.len() - conns[sid].write_pos
-                    if unsent + frame_buf.len() > max_ws_write {
+                    if unsent > 0u64 && unsent + frame_buf.len() > max_ws_write {
                         close_slot(mut poller, mut conns, mut fds, mut free_slots, sid, hubs, worker_id, mut scratch_read)
                     } else {
                         conns[sid].write_buf.push_bytes(frame_buf.view_of())
-                        flush_slot(mut poller, mut conns, mut fds, mut free_slots, sid, max_write, now_sec, hubs, worker_id, mut scratch_read)
+                        if !try_send_slot(mut poller, mut conns, mut fds, mut free_slots, sid, now_sec, hubs, worker_id, mut scratch_read) {
+                            // already closed on fatal send error
+                        } else {
+                            let rem = conns[sid].write_buf.len() - conns[sid].write_pos
+                            if rem > max_ws_write {
+                                close_slot(mut poller, mut conns, mut fds, mut free_slots, sid, hubs, worker_id, mut scratch_read)
+                            } else {
+                                flush_slot(mut poller, mut conns, mut fds, mut free_slots, sid, max_write, now_sec, hubs, worker_id, mut scratch_read)
+                            }
+                        }
                     }
                 }
             }
@@ -1349,6 +1379,13 @@ priv fn process_read_buf<S: std.Clone + std.Storable>(
                     }
                     pos = req.next_pos
                     if upgraded {
+                        if conns[slot_idx].shutdown_pending {
+                            if conns[slot_idx].mode == .Ws {
+                                finish_ws_slot_gracefully(mut poller, mut conns, mut fds, mut free_slots, slot_idx, 1001u16, "going away", max_write, now_sec, hubs, worker_id, mut scratch_read)
+                            } else if conns[slot_idx].mode == .Sse {
+                                finish_sse_slot_gracefully(mut poller, mut conns, mut fds, mut free_slots, slot_idx, max_write, now_sec, hubs, worker_id, mut scratch_read)
+                            }
+                        }
                         break
                     }
                     if !req.keep_alive || conns[slot_idx].close_after_write || conns[slot_idx].shutdown_pending {
@@ -1699,6 +1736,13 @@ priv fn handle_readable<S: std.Clone + std.Storable>(
                     }
                     pos = req.next_pos
                     if upgraded {
+                        if conns[slot_idx].shutdown_pending {
+                            if conns[slot_idx].mode == .Ws {
+                                finish_ws_slot_gracefully(mut poller, mut conns, mut fds, mut free_slots, slot_idx, 1001u16, "going away", max_write, now_sec, hubs, worker_id, mut scratch_read)
+                            } else if conns[slot_idx].mode == .Sse {
+                                finish_sse_slot_gracefully(mut poller, mut conns, mut fds, mut free_slots, slot_idx, max_write, now_sec, hubs, worker_id, mut scratch_read)
+                            }
+                        }
                         break
                     }
                     if !req.keep_alive || close_after {

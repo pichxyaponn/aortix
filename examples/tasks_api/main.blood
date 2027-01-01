@@ -1,8 +1,10 @@
 namespace aortix_tasks_api
 
-@derive(std.Json, std.Eq)
+@derive(std.Json, std.Eq, aortix.ToSchema)
 struct TaskItem {
+    @aortix.ToSchema(min: 1)
     pub id: u64
+    @aortix.ToSchema(min_len: 1, max_len: 200)
     pub title: str
     pub done: bool
 }
@@ -13,26 +15,47 @@ struct TaskDb {
     pub tasks: Vec<TaskItem>
 }
 
-@derive(std.Json)
+@derive(std.Json, aortix.ToSchema)
 struct TaskListResp {
     pub tasks: Vec<TaskItem>
 }
 
-@derive(std.Json)
+@derive(std.Json, aortix.ToSchema)
+@aortix.ToSchema(strict: true)
 struct CreateTaskReq {
+    @aortix.ToSchema(min_len: 1, max_len: 200, example: "Ship OpenAPI 3.1")
     pub title: str
 }
 
-@derive(std.Json)
+@derive(std.Json, aortix.ToSchema)
+@aortix.ToSchema(strict: true)
 struct ReplaceTaskReq {
+    @aortix.ToSchema(min_len: 1, max_len: 200)
     pub title: str
     pub done: bool
 }
 
-@derive(std.Json)
+@derive(std.Json, aortix.ToSchema)
+@aortix.ToSchema(strict: true)
 struct PatchTaskReq {
+    @aortix.ToSchema(min_len: 1, max_len: 200)
     pub title: Option<str> = .None
     pub done: Option<bool> = .None
+}
+
+@derive(aortix.ToSchema)
+struct TaskListQuery {
+    /// Filter by completion state.
+    pub done: Option<bool>
+    /// Substring filter on title.
+    pub q: Option<str>
+}
+
+@derive(Copy, aortix.ToSchema)
+struct TaskIdPath {
+    /// Task ID.
+    @aortix.ToSchema(min: 1)
+    pub id: u64
 }
 
 @derive(std.Json)
@@ -40,7 +63,7 @@ struct TaskErrorResp {
     pub error: str
 }
 
-@derive(std.Json)
+@derive(std.Json, aortix.ToSchema)
 struct AttachmentResp {
     pub filename: str
     pub content_type: str
@@ -216,28 +239,6 @@ layer TasksHost(db_path: str): aortix.HostHandler needs { std.sys.Fs } {
 }
 
 priv fn build_tasks_app() -> aortix.App<()> {
-    let task_schema = aortix.Schema.object()
-        .prop("id", aortix.Schema.integer().min_i64(1i64))
-        .prop("title", aortix.Schema.string().min_len(1u64).max_len(200u64))
-        .prop("done", aortix.Schema.boolean())
-
-    let task_list_schema = aortix.Schema.object()
-        .prop("tasks", aortix.Schema.array(aortix.Schema.ref_name("Task")))
-
-    let create_task_schema = aortix.Schema.object()
-        .prop("title", aortix.Schema.string().min_len(1u64).max_len(200u64).example("Ship OpenAPI 3.1"))
-        .strict()
-
-    let replace_task_schema = aortix.Schema.object()
-        .prop("title", aortix.Schema.string().min_len(1u64).max_len(200u64))
-        .prop("done", aortix.Schema.boolean())
-        .strict()
-
-    let patch_task_schema = aortix.Schema.object()
-        .optional("title", aortix.Schema.string().min_len(1u64).max_len(200u64))
-        .optional("done", aortix.Schema.boolean())
-        .strict()
-
     aortix.App.new()
         .with_config(aortix.AppConfig {
             server_name: "AortixTasks"
@@ -259,11 +260,12 @@ priv fn build_tasks_app() -> aortix.App<()> {
             description: "REST CRUD API with atomic JSON persistence, Schema validation, and Scalar docs"
             ..aortix.OpenApiConfig {}
         })
-        .with_schema("Task", move task_schema)
-        .with_schema("TaskList", move task_list_schema)
-        .with_schema("CreateTask", move create_task_schema)
-        .with_schema("ReplaceTask", move replace_task_schema)
-        .with_schema("PatchTask", move patch_task_schema)
+        .with_model(aortix.model<TaskItem>())
+        .with_model(aortix.model<TaskListResp>())
+        .with_model(aortix.model<CreateTaskReq>())
+        .with_model(aortix.model<ReplaceTaskReq>())
+        .with_model(aortix.model<PatchTaskReq>())
+        .with_model(aortix.model<AttachmentResp>())
         .static_json("/health", r#"{"ok":true,"service":"tasks_api"}"#)
         .doc(aortix.RouteDoc.new("Health check").with_tag("system"))
         .group("/api/v1") { move g =>
@@ -303,51 +305,50 @@ priv fn build_tasks_app() -> aortix.App<()> {
                 aortix.RouteDoc.new("Upload task attachment")
                     .with_tag("tasks")
                     .with_multipart_body(move upload_schema)
-                    .with_response(201u16, "Attachment accepted", aortix.Schema.object().prop("filename", aortix.Schema.string()).prop("size", aortix.Schema.integer()))
+                    .with_response_ref<AttachmentResp>(201u16, "Attachment accepted")
             )
             .host_get("/tasks", TAG_LIST)
             .doc(
                 aortix.RouteDoc.new("List tasks")
                     .with_tag("tasks")
-                    .with_query_param("done", "Filter by completion state", false, aortix.Schema.boolean())
-                    .with_query_param("q", "Substring filter on title", false, aortix.Schema.string())
-                    .with_response(200u16, "List of tasks", aortix.Schema.ref_name("TaskList"))
+                    .with_query_of<TaskListQuery>()
+                    .with_response_ref<TaskListResp>(200u16, "List of tasks")
             )
             .host_post("/tasks", TAG_CREATE)
             .doc(
                 aortix.RouteDoc.new("Create task")
                     .with_tag("tasks")
-                    .with_body(aortix.Schema.ref_name("CreateTask"))
-                    .with_response(201u16, "Task created", aortix.Schema.ref_name("Task"))
+                    .with_body_ref<CreateTaskReq>()
+                    .with_response_ref<TaskItem>(201u16, "Task created")
             )
             .host_get("/tasks/:id", TAG_GET)
             .doc(
                 aortix.RouteDoc.new("Get task by ID")
                     .with_tag("tasks")
-                    .with_path_param("id", "Task ID", aortix.Schema.integer().min_i64(1i64))
-                    .with_response(200u16, "Task found", aortix.Schema.ref_name("Task"))
+                    .with_path_of<TaskIdPath>()
+                    .with_response_ref<TaskItem>(200u16, "Task found")
             )
             .host_put("/tasks/:id", TAG_PUT)
             .doc(
                 aortix.RouteDoc.new("Replace task")
                     .with_tag("tasks")
-                    .with_path_param("id", "Task ID", aortix.Schema.integer().min_i64(1i64))
-                    .with_body(aortix.Schema.ref_name("ReplaceTask"))
-                    .with_response(200u16, "Task replaced", aortix.Schema.ref_name("Task"))
+                    .with_path_of<TaskIdPath>()
+                    .with_body_ref<ReplaceTaskReq>()
+                    .with_response_ref<TaskItem>(200u16, "Task replaced")
             )
             .host_patch("/tasks/:id", TAG_PATCH)
             .doc(
                 aortix.RouteDoc.new("Update task fields")
                     .with_tag("tasks")
-                    .with_path_param("id", "Task ID", aortix.Schema.integer().min_i64(1i64))
-                    .with_body(aortix.Schema.ref_name("PatchTask"))
-                    .with_response(200u16, "Task updated", aortix.Schema.ref_name("Task"))
+                    .with_path_of<TaskIdPath>()
+                    .with_body_ref<PatchTaskReq>()
+                    .with_response_ref<TaskItem>(200u16, "Task updated")
             )
             .host_delete("/tasks/:id", TAG_DELETE)
             .doc(
                 aortix.RouteDoc.new("Delete task")
                     .with_tag("tasks")
-                    .with_path_param("id", "Task ID", aortix.Schema.integer().min_i64(1i64))
+                    .with_path_of<TaskIdPath>()
                     .with_response_empty(204u16, "Task deleted")
             )
         }

@@ -828,11 +828,11 @@ priv fn wake_ws_worker(wakers: [WsWorkerWaker], worker_id: u64) {
     }
 }
 
-priv fn enqueue_ws_delivery(mut st: WsHubInner, cid: SseConnId, move kind: WsDeliveryKind) -> bool {
+priv fn enqueue_ws_delivery(mut st: WsHubInner, cid: SseConnId, move kind: WsDeliveryKind, force: bool) -> bool {
     let .Some(cidx) = find_ws_conn_rec(st.conns.view_of(), cid) else {
         return false
     }
-    if st.conns[cidx].pending_count >= st.config.max_pending_per_conn {
+    if !force && st.conns[cidx].pending_count >= st.config.max_pending_per_conn {
         return false
     }
     let .Some(qidx) = find_ws_worker_queue(st.worker_queues.view_of(), cid.worker_id) else {
@@ -949,6 +949,37 @@ pub fn WsHub.register_worker(hub: WsHub, worker_id: u64, move waker: std.sys.Wak
 
 pub fn WsHub.unregister_worker(hub: WsHub, worker_id: u64) {
     std.sync.Shared.with_mutex(hub.inner) { mut st =>
+        let ci: u64 = 0u64
+        while ci < st.conns.len() {
+            if st.conns[ci].conn.worker_id == worker_id {
+                let cid = st.conns[ci].conn
+                while !st.conns[ci].rooms.is_empty() {
+                    let rname = st.conns[ci].rooms[0u64].clone()
+                    let _ = leave_room_locked(mut st, ci, cid, rname)
+                }
+                let last = st.conns.len() - 1u64
+                if ci != last {
+                    st.conns[ci] = WsConnRecord {
+                        conn: st.conns[last].conn
+                        rooms: st.conns[last].rooms.clone()
+                        pending_count: st.conns[last].pending_count
+                    }
+                }
+                let popped = try st.conns.pop()
+                let _ = popped.is_ok()
+            } else {
+                ci += 1u64
+            }
+        }
+        if find_ws_worker_queue(st.worker_queues.view_of(), worker_id) is .Some(qidx) {
+            let last_q = st.worker_queues.len() - 1u64
+            if qidx != last_q {
+                let moved = std.mem.replace(mut st.worker_queues[last_q], WsWorkerQueue { worker_id: 0u64, pending: [] })
+                st.worker_queues[qidx] = move moved
+            }
+            let popped_q = try st.worker_queues.pop()
+            let _ = popped_q.is_ok()
+        }
         let old_wakers = std.mem.replace(mut st.worker_wakers, Vec.new_linear<WsWorkerWaker>())
         let kept: Vec<WsWorkerWaker> = Vec.new_linear<WsWorkerWaker>()
         Vec.drain_with(move old_wakers) { move ww =>
@@ -1008,6 +1039,39 @@ pub fn WsHub.connect(hub: WsHub, cid: SseConnId, initial_rooms: [str]) -> bool {
         if find_ws_conn_rec(st.conns.view_of(), cid).is_some() {
             return false
         }
+        // Atomically pre-validate all initial_rooms before mutating hub state.
+        let uniq: Vec<str> = []
+        let new_room_count: u64 = 0u64
+        let vi: u64 = 0u64
+        while vi < initial_rooms.len() {
+            let r = initial_rooms[vi]
+            if r.is_empty() || r.len() > st.config.max_room_len {
+                return false
+            }
+            let dup = false
+            let ui: u64 = 0u64
+            while ui < uniq.len() {
+                if uniq[ui] == r {
+                    dup = true
+                    break
+                }
+                ui += 1u64
+            }
+            if !dup {
+                uniq.push(r.clone())
+                let (exists, _) = find_ws_room_idx(st.rooms.view_of(), r)
+                if !exists {
+                    new_room_count += 1u64
+                }
+            }
+            vi += 1u64
+        }
+        if uniq.len() > st.config.max_rooms_per_conn {
+            return false
+        }
+        if st.rooms.len() + new_room_count > st.config.max_rooms {
+            return false
+        }
         st.conns.push(WsConnRecord {
             conn: cid
             rooms: []
@@ -1015,8 +1079,8 @@ pub fn WsHub.connect(hub: WsHub, cid: SseConnId, initial_rooms: [str]) -> bool {
         })
         let cidx = st.conns.len() - 1u64
         let i: u64 = 0u64
-        while i < initial_rooms.len() {
-            let _ = join_room_locked(mut st, cidx, cid, initial_rooms[i])
+        while i < uniq.len() {
+            let _ = join_room_locked(mut st, cidx, cid, uniq[i])
             i += 1u64
         }
         true
@@ -1115,6 +1179,12 @@ pub fn WsHub.publish_binary(hub: WsHub, room: str, payload: [u8]) -> u64 {
 }
 
 pub fn WsHub.publish_frame(hub: WsHub, room: str, opcode: WsOpcode, payload: [u8]) -> u64 {
+    if (opcode == .Close || opcode == .Ping || opcode == .Pong) && payload.len() > 125u64 {
+        return 0u64
+    }
+    if opcode == .Text && (try std.bytes.validate_utf8(payload)).is_err() {
+        return 0u64
+    }
     std.sync.Shared.with_mutex(hub.inner) { mut st =>
         if payload.len() > st.config.max_message_bytes {
             return 0u64
@@ -1133,7 +1203,7 @@ pub fn WsHub.publish_frame(hub: WsHub, room: str, opcode: WsOpcode, payload: [u8
                 copy_buf.push(payload[bi])
                 bi += 1u64
             }
-            if enqueue_ws_delivery(mut st, targets[i], move .Frame { opcode: opcode, payload: move copy_buf }) {
+            if enqueue_ws_delivery(mut st, targets[i], move .Frame { opcode: opcode, payload: move copy_buf }, false) {
                 sent += 1u64
             }
             i += 1u64
@@ -1148,7 +1218,7 @@ pub fn WsHub.send_text(hub: WsHub, cid: SseConnId, text: str) -> bool {
         if payload.len() > st.config.max_message_bytes {
             return false
         }
-        enqueue_ws_delivery(mut st, cid, move .Frame { opcode: .Text, payload: move payload })
+        enqueue_ws_delivery(mut st, cid, move .Frame { opcode: .Text, payload: move payload }, false)
     }
 }
 
@@ -1163,13 +1233,13 @@ pub fn WsHub.send_binary(hub: WsHub, cid: SseConnId, payload: [u8]) -> bool {
         if copy_buf.len() > st.config.max_message_bytes {
             return false
         }
-        enqueue_ws_delivery(mut st, cid, move .Frame { opcode: .Binary, payload: move copy_buf })
+        enqueue_ws_delivery(mut st, cid, move .Frame { opcode: .Binary, payload: move copy_buf }, false)
     }
 }
 
 pub fn WsHub.close_conn(hub: WsHub, cid: SseConnId, code: u16, reason: str) -> bool {
     std.sync.Shared.with_mutex(hub.inner) { mut st =>
-        enqueue_ws_delivery(mut st, cid, move .Close { code: code, reason: reason.clone() })
+        enqueue_ws_delivery(mut st, cid, move .Close { code: code, reason: reason.clone() }, true)
     }
 }
 

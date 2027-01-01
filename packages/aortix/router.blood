@@ -84,6 +84,7 @@ pub struct PatternEntry {
     pub method: Method
     pub route_id: u64
     pub segs: Vec<RouteSeg>
+    pub trailing_slash: bool
 }
 
 @derive(Copy, std.Eq)
@@ -153,6 +154,14 @@ priv fn parse_segments(pattern: str) -> Vec<RouteSeg> {
     out
 }
 
+priv fn pattern_has_trailing_slash(pattern: str, segs: [RouteSeg]) -> bool {
+    if !segs.is_empty() && segs[segs.len() - 1u64].kind == .Wildcard {
+        return false
+    }
+    let b: [u8] = pattern
+    b.len() > 1u64 && b[b.len() - 1u64] == 47u8
+}
+
 pub fn Router.add(mut r: Router, method: Method, pattern: str, route_id: u64) {
     if !is_dynamic_pattern(pattern) {
         let key = std.bytes.of_str(pattern)
@@ -162,10 +171,13 @@ pub fn Router.add(mut r: Router, method: Method, pattern: str, route_id: u64) {
         }
         r.exact_index.insert(move key, cur.with_route(method, route_id))
     } else {
+        let segs = parse_segments(pattern)
+        let trailing_slash = pattern_has_trailing_slash(pattern, segs.view_of())
         r.patterns.push(PatternEntry {
             method: method
             route_id: route_id
-            segs: parse_segments(pattern)
+            segs: move segs
+            trailing_slash: trailing_slash
         })
     }
 }
@@ -173,6 +185,7 @@ pub fn Router.add(mut r: Router, method: Method, pattern: str, route_id: u64) {
 @inline(never)
 priv fn match_pattern(
     segs: [RouteSeg],
+    trailing_slash: bool,
     data: [u8],
     path: Span,
     mut params: Vec<ParamSpan>,
@@ -232,7 +245,12 @@ priv fn match_pattern(
         }
         si += 1u64
     }
-    if i != end {
+    if trailing_slash {
+        if i + 1u64 != end || data[i] != 47u8 {
+            params.clear()
+            return false
+        }
+    } else if i != end {
         params.clear()
         return false
     }
@@ -253,7 +271,7 @@ priv fn lookup_patterns(
     let pat_head_id: Option<u64> = .None
     while pi < r.patterns.len() {
         let p = r.patterns[pi]
-        if match_pattern(p.segs.view_of(), data, path, mut params) {
+        if match_pattern(p.segs.view_of(), p.trailing_slash, data, path, mut params) {
             allow_mask = allow_mask | p.method.bit()
             if p.method == method {
                 return .Matched { route_id: p.route_id, head_fallback: false }
@@ -269,7 +287,7 @@ priv fn lookup_patterns(
         let pj: u64 = 0u64
         while pj < r.patterns.len() {
             if r.patterns[pj].route_id == rid {
-                let _ = match_pattern(r.patterns[pj].segs.view_of(), data, path, mut params)
+                let _ = match_pattern(r.patterns[pj].segs.view_of(), r.patterns[pj].trailing_slash, data, path, mut params)
                 break
             }
             pj += 1u64

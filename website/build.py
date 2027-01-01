@@ -491,6 +491,8 @@ def render_shell(
         if has_sidebar
         else ""
     )
+    og_site = os.environ.get("SITE_URL", "https://pichxyaponn.github.io").rstrip("/")
+    og_img = f"{og_site}{base}/assets/social-preview.png"
     return f"""<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -498,6 +500,14 @@ def render_shell(
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{html.escape(title)}</title>
   <meta name="description" content="{html.escape(description)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="{html.escape(title)}" />
+  <meta property="og:description" content="{html.escape(description)}" />
+  <meta property="og:image" content="{html.escape(og_img, quote=True)}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{html.escape(title)}" />
+  <meta name="twitter:description" content="{html.escape(description)}" />
+  <meta name="twitter:image" content="{html.escape(og_img, quote=True)}" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" />
@@ -977,6 +987,9 @@ def main() -> None:
     (DIST_DIR / ".nojekyll").write_text("", encoding="utf-8")
     shutil.copy2(STATIC_DIR / "style.css", DIST_DIR / "assets" / "style.css")
     shutil.copy2(STATIC_DIR / "app.js", DIST_DIR / "assets" / "app.js")
+    social_preview = DOCS_DIR / "assets" / "social-preview.png"
+    if social_preview.is_file():
+        shutil.copy2(social_preview, DIST_DIR / "assets" / "social-preview.png")
     (DIST_DIR / "llms.txt").write_text(llms_content, encoding="utf-8")
     (DIST_DIR / "index.html").write_text(build_landing(meta, base), encoding="utf-8")
     (DIST_DIR / "404.html").write_text(build_404(meta, base), encoding="utf-8")

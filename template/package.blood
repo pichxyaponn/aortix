@@ -6,7 +6,7 @@ Package {
     deps: [
         Dep {
             name: "aortix"
-            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.5.3", path: "packages/aortix" }
+            source: .Git { url: "https://github.com/pichxyaponn/aortix.git", tag: "v0.6.0", path: "packages/aortix" }
             caps: [.Clock, .Fs, .Net, .Process, .Scheduler, .Stdio]
         }
     ]

@@ -4,7 +4,7 @@ A standalone Blood (`0.0.30`) web service powered by [`aortix`](https://github.c
 
 Includes:
 - Zero-allocation static routes (`/`, `/health`)
-- Scoped `/api/v1` REST routes with automatic `422` Schema validation (`path`, `query`, `body`)
+- Scoped `/api/v1` REST routes with `@derive(std.Json, aortix.ToSchema)` and automatic `422` validation (`path`, `query`, `body`)
 - Built-in OpenAPI 3.1 (`/openapi.json`) and Scalar API Reference (`/docs`)
 - Native Server-Sent Events (`/events`) with `SseHub` pub/sub and `Last-Event-ID` replay
 - `HostHandler` example (`/api/v1/time`) and fast in-memory tests (`main_tests.blood`)

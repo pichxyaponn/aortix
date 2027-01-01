@@ -78,3 +78,40 @@ jobs:
 
       - name: Standalone template smoke check
         run: ./scripts/check_template.sh
+
+  docker-template:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build and smoke-test template/Dockerfile
+        run: |
+          set -euo pipefail
+          docker build -t aortix-template-smoke template/
+          cid="$(docker run -d -p 18080:8080 aortix-template-smoke)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health | grep -q '"ok":true'; then
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              docker logs "$cid"
+              exit 1
+            fi
+            sleep 0.2
+          done
+
+          curl -fsS http://127.0.0.1:18080/openapi.json | grep -q '"openapi":"3.1.0"'
+          curl -fsS http://127.0.0.1:18080/docs | grep -q 'Scalar.createApiReference'
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18080/api/v1/items -H 'Content-Type: application/json' -d '{"title":""}')"
+          test "$code" = "422"
+
+          docker stop -t 5 "$cid" >/dev/null
+          rc="$(docker inspect -f '{{.State.ExitCode}}' "$cid")"
+          echo "docker template graceful exit code: $rc"
+          test "$rc" = "0"

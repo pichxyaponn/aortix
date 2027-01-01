@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM debian:bookworm-slim AS builder
+FROM debian:trixie-slim AS builder
 
 ARG BLOOD_VERSION=0.0.30
 ARG TARGETARCH
@@ -44,7 +44,7 @@ RUN blood --frozen check --all-errors \
     && blood --frozen test \
     && blood --frozen build my_app.main --opt 3 --lto thin -o /out/my_app
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
